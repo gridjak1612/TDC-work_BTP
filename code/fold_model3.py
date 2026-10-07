@@ -12,6 +12,7 @@ import argparse, random, sys
 
 LAUNCH_W, FOLD_W, NCNT, CNT_STEP, CHAIN = 32, 136, 8, 22, 352
 N_MAX, FINE_BITS = 3, 10
+SUM = 1                                        # step 4: fine = code_rise + code_fall (0 = step 3)
 ZRUN = 6                                       # zeros required above a rising edge
 SW = LAUNCH_W + FOLD_W + NCNT
 E_TAP = LAUNCH_W + FOLD_W                      # first counting tap = 168
@@ -52,14 +53,29 @@ def decode(bits):
     lok = not any(launch[k] == 0 and launch[k+1] == 1 for k in range(LAUNCH_W - 1))
     in_launch = lc < LAUNCH_W
     pos = max(rise) if rise else 0
-    if in_launch:
-        fine = lc
-    else:
-        fine = min(LAUNCH_W + n * FOLD_W + pos, (1 << FINE_BITS) - 1)
+    code_r = lc if in_launch else LAUNCH_W + n * FOLD_W + pos
     edges_ok = (len(rise) in (1, 2) or (len(rise) == 0 and fold[0] == 0)) \
         and len(fall) <= 4 and n <= N_MAX
-    valid = lok and (in_launch or edges_ok)
-    return fine, int(valid)
+    ok_r = lok and (in_launch or edges_ok)
+    fmax = (1 << FINE_BITS) - 1
+    if not SUM:
+        return min(code_r, fmax), int(ok_r)
+    # step 4: leading (falling) edge, body (ZRUN zeros or all taps to B) below it
+    def vfall_ok(i):
+        if fold[i] != 1:
+            return False
+        lo = max(0, i - ZRUN)
+        return not any(fold[lo:i])
+    vfall = [i for i in range(1, FOLD_W) if vfall_ok(i)]
+    f_old = max(vfall) if vfall else 0
+    # falling edges past E = rising edges past E + 1 if the oldest pulse straddles E
+    straddle = (not in_launch) and len(rise) > 0 and not (len(vfall) > 0 and f_old > pos)
+    nf = n + (1 if straddle else 0)
+    code_f = LAUNCH_W + nf * FOLD_W + f_old
+    ok_f = len(vfall) in (1, 2) and nf <= N_MAX
+    if lc == 0:
+        return 0, int(ok_r)
+    return min(code_r + code_f, fmax), int(ok_r and ok_f)
 
 
 # ----------------------------------------------------------- physical model
@@ -126,13 +142,26 @@ def expected(t, lap_r, w0, dw):
     """Ideal code: launch front, or LAUNCH_W + n*FOLD_W + pos of the oldest
     rising edge inside the fold (n = rising edges already past E)."""
     if t < LAUNCH_W:
-        return int(t)
-    rs = [q for q, k in edges_at(t, lap_r, w0, dw) if k == "r"]
-    inside = [q for q in rs if LAUNCH_W <= q <= E_TAP - 1]   # tap 167 still reads 0
-    past = [q for q in rs if q > E_TAP - 1]
-    if not inside:
-        return None
-    return LAUNCH_W + len(past) * FOLD_W + (max(inside) - LAUNCH_W)
+        er = t
+    else:
+        rs = [q for q, k in edges_at(t, lap_r, w0, dw) if k == "r"]
+        inside = [q for q in rs if LAUNCH_W <= q <= E_TAP - 1]   # tap 167 still reads 0
+        past = [q for q in rs if q > E_TAP - 1]
+        if not inside:
+            return None
+        er = LAUNCH_W + len(past) * FOLD_W + (max(inside) - LAUNCH_W)
+    if not SUM:
+        return er
+    fs = [q for q, k in edges_at(t, lap_r, w0, dw) if k == "f"]
+    outs = []
+    # an edge within 3 taps of E may read as gone (ragged top): both readings
+    # name the same instant (dead-code jump), so accept either
+    for cut in (E_TAP - 1, E_TAP - 4):
+        fin = [q for q in fs if LAUNCH_W <= q <= cut]
+        fpast = [q for q in fs if q > cut]
+        if fin:
+            outs.append(er + LAUNCH_W + len(fpast) * FOLD_W + (max(fin) - LAUNCH_W))
+    return outs or None
 
 
 def to_hex(bits):
@@ -171,7 +200,8 @@ def gen(path, n, seed):
         n_valid += valid
         if valid and t > 0:
             e = expected(t, lap_r, w0, dw)
-            if e is not None and abs(fine - e) > 4:
+            es = e if isinstance(e, list) else ([e] if e is not None else [])
+            if es and min(abs(fine - x) for x in es) > (8 if SUM else 4):
                 bad += 1
                 if bad <= 5:
                     print(f"  off: t={t:.1f} lap={lap_r:.1f} w0={w0:.1f} dw={dw:.1f} fine={fine} expect={e}")
@@ -180,7 +210,7 @@ def gen(path, n, seed):
         lines.append(f"{to_hex(bits)} {fine} {valid}")
     with open(path, "w") as fh:
         fh.write("\n".join(lines) + "\n")
-    print(f"{n} vectors -> {path}: {n_valid} valid, {bad} valid codes off by >4 taps, "
+    print(f"{n} vectors -> {path}: {n_valid} valid, {bad} valid codes off by >{8 if SUM else 4} taps, "
           f"{n_inval_clean} bubble-free snapshots marked invalid")
     return bad == 0
 

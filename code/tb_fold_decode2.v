@@ -8,7 +8,7 @@
 module tb_fold_decode2;
     localparam integer LAUNCH_W = 32, FOLD_W = 136, NCNT = 8, FINE_BITS = 10;
     localparam integer SW = LAUNCH_W + FOLD_W + NCNT;
-    localparam integer LATENCY = 4;
+    localparam integer LATENCY = 5;     // fold_decode2 step 4 (SUM stage)
     localparam integer MAXV = 8192;
 
     reg clk = 1'b0;
