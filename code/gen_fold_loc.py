@@ -11,10 +11,14 @@ flop (tap_reg) in the SAME slice as its CARRY4 on BEL {A,B,C,D}FF, so the
 capture skew is identical across taps. The return LUT is not locked: a CARRY4
 S input can only come from its own slice's LUT, so Vivado has no choice;
 check_placement_fold.tcl verifies it landed in the B slice.
+Step 3 (TWO_EDGE): node C's select LUT u_c is locked the same way, into the
+slice of CARRY4 #C_TAP//4 on the LUT that drives S[C_TAP%4].
 
 Run from code/:   python gen_fold_loc.py      -> tdl_loc_fold.xdc
 """
 LAUNCH_W, FOLD_W, NCNT, CNT_STEP, NUM_C4 = 32, 136, 7, 30, 88
+TWO_EDGE, C_TAP = 1, 36          # step 3: node C (must match tdc_channel_fold)
+LUTS = ["A6LUT", "B6LUT", "C6LUT", "D6LUT"]   # S0..S3 of a CARRY4 come from these
 Y0 = 42
 CHAINS = [("chan_a", 37), ("chan_b", 48)]
 FF = ["AFF", "BFF", "CFF", "DFF"]
@@ -41,6 +45,10 @@ for name, x in CHAINS:
     L.append(f"# ============ {name} : return LUT in the B slice ============")
     L.append(f"set_property BEL SLICEL.A6LUT  [get_cells {{core/{name}/tdl_inst/u_ret}}]")
     L.append(f"set_property LOC SLICE_X{x}Y{Y0+8}   [get_cells {{core/{name}/tdl_inst/u_ret}}]")
+    if TWO_EDGE:
+        L.append(f"# ============ {name} : node C select LUT (tap {C_TAP}) ============")
+        L.append(f"set_property BEL SLICEL.{LUTS[C_TAP % 4]}  [get_cells {{core/{name}/tdl_inst/u_c}}]")
+        L.append(f"set_property LOC SLICE_X{x}Y{Y0 + C_TAP // 4}   [get_cells {{core/{name}/tdl_inst/u_c}}]")
     L.append(f"# ============ {name} : tap_reg capture flops ({LAUNCH_W+FOLD_W+NCNT} cells) ============")
     for j in range(LAUNCH_W + FOLD_W + NCNT):
         t = sampled_to_tap(j)
@@ -48,4 +56,6 @@ for name, x in CHAINS:
         L.append(f"set_property LOC SLICE_X{x}Y{Y0 + t // 4}   [get_cells {{{c}}}]")
         L.append(f"set_property BEL SLICEL.{FF[t % 4]}     [get_cells {{{c}}}]")
 open("tdl_loc_fold.xdc", "w").write("\n".join(L) + "\n")
-print(f"tdl_loc_fold.xdc: {2 * len(CHAINS) * (NUM_C4 + LAUNCH_W + FOLD_W + NCNT + 1)} LOC/BEL lines")
+assert C_TAP > LAUNCH_W and C_TAP < LAUNCH_W + 64, "C must sit between B and D"
+n = sum(1 for l in L if l.startswith("set_property"))
+print(f"tdl_loc_fold.xdc: {n} LOC/BEL lines (u_c at tap {C_TAP}: Y{Y0 + C_TAP // 4} {LUTS[C_TAP % 4]})")

@@ -1,6 +1,9 @@
 `timescale 1ns/1ps
 // =============================================================================
-// tdc_channel_fold -- ONE TDC channel on a FOLDING delay line (folding step 2).
+// tdc_channel_fold -- ONE TDC channel on a FOLDING delay line (folding steps 2-3).
+//   TWO_EDGE = 1 (step 3): fold_tdl launches a negative pulse per hit (node C
+//   at C_TAP, see fold_tdl). Sampling, snapshot and decoder are unchanged in
+//   step 3c: the DUMP build characterises the pulse; the decoder comes in 3d.
 //
 // Drop-in for tdc_channel (same ports, FINE_BITS = 10). Differences:
 //   single_tdl        -> fold_tdl        (return path D -> B, loop_en gate)
@@ -31,7 +34,9 @@ module tdc_channel_fold #(
     parameter integer NCNT         = 7,
     parameter integer CNT_STEP     = 30,   // 168 + 30j <= 348
     parameter integer OVL_TOP      = 28,   // fold_decode: older edge sits above FOLD_W-OVL_TOP in an overlap
-    parameter integer HIT_TAP      = 8
+    parameter integer HIT_TAP      = 8,
+    parameter integer TWO_EDGE     = 1,    // step 3: two-edge launch
+    parameter integer C_TAP        = 36    // node C, B < C < D
 )(
     input  wire                    clk,
     input  wire                    rst,
@@ -54,7 +59,7 @@ module tdc_channel_fold #(
     // ---------------------------------------------------------------- chain
     wire [TDL_WIDTH-1:0] tdl_taps;
     reg                  loop_en;
-    fold_tdl #(.NUM_CARRY4(NUM_CARRY4), .B_C4(B_C4), .K(K)) tdl_inst (
+    fold_tdl #(.NUM_CARRY4(NUM_CARRY4), .B_C4(B_C4), .K(K), .TWO_EDGE(TWO_EDGE), .C_TAP(C_TAP)) tdl_inst (
         .trigger(event_cond), .loop_en(loop_en), .taps(tdl_taps));
 
     wire sync_src = tdl_taps[SYNC_TAP];
