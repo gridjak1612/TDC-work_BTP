@@ -46,3 +46,7 @@ LUTs (data\):
 Result (RO7 LUT on RO11): 11.53 ps rms/ch (baseline 10.15), 0.000% outliers>200ps,
   residual DNL 0.020/0.019 LSB rms, residual INL <=7.5 ps, dead zone 0.
   Laps uniform (sigma_pair 16-17 ps every lap pair). LUT valid only for this bitstream.
+
+
+
+  fold3_9b2a0da: step 3 two-edge launch (C tap 36, rising-edge decoder fold_decode2, 8 cnt taps @22). RO7 cal / RO11 eval: 10.86 ps/ch, sigma_pair 15.36, outliers 0.000%, res DNL 0.019/0.018, res INL <=2.9 ps. Files fold3_9b2a0da_ro7.csv, _ro11.csv, lut_fold3_ro7_{a,b}.csv.
