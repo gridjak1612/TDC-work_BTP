@@ -37,13 +37,15 @@ def decode(bits):
     fold = majority5(bits[LAUNCH_W:LAUNCH_W + FOLD_W])
     cnt = bits[LAUNCH_W + FOLD_W:]
     seq = [fold[-1]] + cnt
-    n = sum(1 for j in range(NCNT) if seq[j] == 1 and seq[j+1] == 0)
+    # E -> cnt[0] transition counts only if cnt[1] is 0 too (ragged falling edge at E)
+    n = (1 if (seq[0] == 1 and seq[1] == 0 and seq[2] == 0) else 0) + \
+        sum(1 for j in range(1, NCNT) if seq[j] == 1 and seq[j+1] == 0)
     def rise_ok(i):
         if fold[i-1] != 1:
             return False
         if i + ZRUN <= FOLD_W:
             return not any(fold[i:i + ZRUN])
-        return not any(fold[i:]) and cnt[0] == 0
+        return not any(fold[i:]) and cnt[0] == 0 and cnt[1] == 0
     rise = [i for i in range(1, FOLD_W) if rise_ok(i)]
     fall = [i for i in range(1, FOLD_W) if fold[i-1] == 0 and fold[i] == 1]
     lc = sum(launch)
@@ -99,7 +101,7 @@ def snapshot(t, rng, lap_r, w0, dw, bubble_p):
     if t < 0:                                        # before the hit: static
         bits = [0 if tap_of(j) < LAUNCH_W + 4 else 1 for j in range(SW)]
         return bits
-    edges = [(q, k) for q, k in edges_at(t, lap_r, w0, dw) if q < CHAIN]
+    edges = edges_at(t, lap_r, w0, dw)          # keep edges past the chain end: their pulse body still covers the top taps
     # launch only ever sees R0 / F0
     e0 = [(q, k) for q, k in edges_at(t, lap_r, w0, dw)[:2]]
     bits = []
@@ -107,13 +109,15 @@ def snapshot(t, rng, lap_r, w0, dw, bubble_p):
         p = tap_of(j)
         bits.append(level(p, e0 if p < LAUNCH_W else edges))
     for q, k in edges:                               # E artifact seen on hardware:
-        if k == "f" and E_TAP - 4 <= q < E_TAP and rng.random() < 0.5:
-            bits[E_TAP - 1] = 0                      # ...0 1 1 [0] with 1s above
+        if k == "f" and E_TAP - 5 <= q <= E_TAP + 2:  # ragged falling edge at E
+            if rng.random() < 0.5: bits[E_TAP - 1] = 0   # tap 167 reads 0
+            if rng.random() < 0.5: bits[E_TAP] = 0       # tap 168 (cnt[0]) reads 0
+            if rng.random() < 0.3: bits[E_TAP - 3] ^= 1  # bubble just below E
     if bubble_p > 0:                                  # one flip next to some edges
         for q, k in edges:
             if rng.random() < bubble_p:
                 i = int(round(q + rng.uniform(-1.0, 1.0)))
-                if 1 <= i < E_TAP - 1:
+                if 1 <= i < E_TAP - 1 and q < CHAIN:
                     bits[i] ^= 1
     return bits
 
@@ -124,8 +128,8 @@ def expected(t, lap_r, w0, dw):
     if t < LAUNCH_W:
         return int(t)
     rs = [q for q, k in edges_at(t, lap_r, w0, dw) if k == "r"]
-    inside = [q for q in rs if LAUNCH_W <= q < E_TAP]
-    past = [q for q in rs if q >= E_TAP]
+    inside = [q for q in rs if LAUNCH_W <= q <= E_TAP - 1]   # tap 167 still reads 0
+    past = [q for q in rs if q > E_TAP - 1]
     if not inside:
         return None
     return LAUNCH_W + len(past) * FOLD_W + (max(inside) - LAUNCH_W)
@@ -158,6 +162,7 @@ def gen(path, n, seed):
         elif kind < 0.30:                            # edges near B / E
             m = rng.randrange(0, 3)
             t = LAUNCH_W + m * lap_r + rng.choice([0, FOLD_W - 1]) + rng.uniform(-2, 2)
+            t = min(t, 300.0)                        # stay inside the ~5.2 ns window
         else:
             t = rng.uniform(0, 300)                  # ~5.2 ns
         bub = 0.0 if i % 2 == 0 else 0.3

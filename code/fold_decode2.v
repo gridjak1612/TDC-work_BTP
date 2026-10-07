@@ -23,7 +23,9 @@
 //          | ((1 <= #rise <= 2  |  (#rise == 0 & f[0] == 0))
 //             & #fall <= 4 & n <= N_MAX))
 //   rising edge at i counts only if f[i..i+5] = 0, or (near E) f[i..E] = 0
-//   and counting tap 0 = 0 (rejects the ...0110 artifact at E).
+//   and counting taps 0 AND 1 = 0. Rejects the fake rise made when a pulse's
+//   ragged FALLING edge crosses E (taps 167/168 can both read 0 then; tap 190
+//   is in the 1-gap above it, never in a real pulse's body for laps 0-1).
 //
 // Latency 4: S1 bubble filter | S2 edges, chunk encode, n, launch | S3 merge |
 // S4 code. Reference model: fold_model3.py (bit-exact).
@@ -76,7 +78,7 @@ module fold_decode2 #(
                 if (g + ZRUN <= FOLD_W) begin : g_mid
                     assign rise[g] = fa[g-1] & ~(|fa[g +: ZRUN]);
                 end else begin : g_top
-                    assign rise[g] = fa[g-1] & ~(|fa[FOLD_W-1:g]) & ~ca[0];
+                    assign rise[g] = fa[g-1] & ~(|fa[FOLD_W-1:g]) & ~ca[0] & ~ca[1];
                 end
                 assign fall[g] = ~fa[g-1] &  fa[g];
             end else begin : g_out
@@ -127,7 +129,10 @@ module fold_decode2 #(
     reg [3:0] n_c;
     always @(*) begin
         n_c = 4'd0;
-        for (j = 0; j < NCNT; j = j + 1) n_c = n_c + (seq[j] & ~seq[j+1]);
+        // E -> cnt[0] counts only if cnt[1] is 0 too: a ragged FALLING edge at
+        // E can make tap 168 read 0 with the 1-gap above it (tap 190 = 1).
+        n_c = {3'd0, seq[0] & ~seq[1] & ~seq[2]};
+        for (j = 1; j < NCNT; j = j + 1) n_c = n_c + (seq[j] & ~seq[j+1]);
     end
 
     reg [NCH-1:0] any_b;
