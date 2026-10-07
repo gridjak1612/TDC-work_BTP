@@ -12,6 +12,7 @@ import argparse, random, sys
 
 LAUNCH_W, FOLD_W, NCNT, CNT_STEP, CHAIN = 32, 136, 8, 22, 352
 N_MAX, FINE_BITS = 3, 10
+ZRUN = 6                                       # zeros required above a rising edge
 SW = LAUNCH_W + FOLD_W + NCNT
 E_TAP = LAUNCH_W + FOLD_W                      # first counting tap = 168
 
@@ -37,7 +38,13 @@ def decode(bits):
     cnt = bits[LAUNCH_W + FOLD_W:]
     seq = [fold[-1]] + cnt
     n = sum(1 for j in range(NCNT) if seq[j] == 1 and seq[j+1] == 0)
-    rise = [i for i in range(1, FOLD_W) if fold[i-1] == 1 and fold[i] == 0]
+    def rise_ok(i):
+        if fold[i-1] != 1:
+            return False
+        if i + ZRUN <= FOLD_W:
+            return not any(fold[i:i + ZRUN])
+        return not any(fold[i:]) and cnt[0] == 0
+    rise = [i for i in range(1, FOLD_W) if rise_ok(i)]
     fall = [i for i in range(1, FOLD_W) if fold[i-1] == 0 and fold[i] == 1]
     lc = sum(launch)
     lok = not any(launch[k] == 0 and launch[k+1] == 1 for k in range(LAUNCH_W - 1))
@@ -48,7 +55,7 @@ def decode(bits):
     else:
         fine = min(LAUNCH_W + n * FOLD_W + pos, (1 << FINE_BITS) - 1)
     edges_ok = (len(rise) in (1, 2) or (len(rise) == 0 and fold[0] == 0)) \
-        and len(fall) <= 3 and n <= N_MAX
+        and len(fall) <= 4 and n <= N_MAX
     valid = lok and (in_launch or edges_ok)
     return fine, int(valid)
 
@@ -99,6 +106,9 @@ def snapshot(t, rng, lap_r, w0, dw, bubble_p):
     for j in range(SW):
         p = tap_of(j)
         bits.append(level(p, e0 if p < LAUNCH_W else edges))
+    for q, k in edges:                               # E artifact seen on hardware:
+        if k == "f" and E_TAP - 4 <= q < E_TAP and rng.random() < 0.5:
+            bits[E_TAP - 1] = 0                      # ...0 1 1 [0] with 1s above
     if bubble_p > 0:                                  # one flip next to some edges
         for q, k in edges:
             if rng.random() < bubble_p:

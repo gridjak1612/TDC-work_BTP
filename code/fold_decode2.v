@@ -21,7 +21,9 @@
 // valid = launch is a clean bottom-up thermometer
 //       & (front in launch
 //          | ((1 <= #rise <= 2  |  (#rise == 0 & f[0] == 0))
-//             & #fall <= 3 & n <= N_MAX))
+//             & #fall <= 4 & n <= N_MAX))
+//   rising edge at i counts only if f[i..i+5] = 0, or (near E) f[i..E] = 0
+//   and counting tap 0 = 0 (rejects the ...0110 artifact at E).
 //
 // Latency 4: S1 bubble filter | S2 edges, chunk encode, n, launch | S3 merge |
 // S4 code. Reference model: fold_model3.py (bit-exact).
@@ -42,6 +44,7 @@ module fold_decode2 #(
     localparam integer SW  = LAUNCH_W + FOLD_W + NCNT;
     localparam integer CH  = 16;
     localparam integer NCH = (FOLD_W + CH - 1) / CH;
+    localparam integer ZRUN = 6;                   // zeros required above a rising edge
 
     // ------------------------------------------------------------ S1: filter
     wire [LAUNCH_W-1:0] launch_c;
@@ -67,7 +70,14 @@ module fold_decode2 #(
     generate
         for (g = 0; g < NCH*CH; g = g + 1) begin : g_edge
             if (g >= 1 && g < FOLD_W) begin : g_in
-                assign rise[g] =  fa[g-1] & ~fa[g];
+                // a rising edge counts only if its pulse follows: ZRUN zeros
+                // above it, or zeros up to E plus counting tap 0 = 0. Rejects
+                // the E artifact (...0110 at the top, tap 167 lagging).
+                if (g + ZRUN <= FOLD_W) begin : g_mid
+                    assign rise[g] = fa[g-1] & ~(|fa[g +: ZRUN]);
+                end else begin : g_top
+                    assign rise[g] = fa[g-1] & ~(|fa[FOLD_W-1:g]) & ~ca[0];
+                end
                 assign fall[g] = ~fa[g-1] &  fa[g];
             end else begin : g_out
                 assign rise[g] = 1'b0;
@@ -176,7 +186,7 @@ module fold_decode2 #(
     wire [7:0]  pos       = (rt_d != 0) ? r_d : 8'd0;
     wire [15:0] full      = LAUNCH_W + n_d * FOLD_W + pos;
     wire        edges_ok  = ((rt_d == 8'd1) || (rt_d == 8'd2) || (rt_d == 8'd0 && !f0_d))
-                          && (ft_d <= 8'd3) && (n_d <= N_MAX);
+                          && (ft_d <= 8'd4) && (n_d <= N_MAX);
 
     always @(posedge clk) begin
         if (rst) begin fine <= 0; valid <= 1'b0; end
