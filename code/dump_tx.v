@@ -33,7 +33,7 @@ module dump_tx #(
     endfunction
 
     reg  [7:0]   seq;
-    wire [175:0] raw176 = {{(176-RAW_W){1'b0}}, raw};
+    wire [175:0] raw176 = raw;
     wire [15:0]  fine16 = fine;
     wire [215:0] body   = {8'hC3, raw176, fine16, 7'd0, valid, seq};
     wire [223:0] frame  = {body, crc8_216(body)};

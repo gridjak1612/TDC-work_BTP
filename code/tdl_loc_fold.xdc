@@ -3,7 +3,7 @@
 # Enable this file and DISABLE tdl_loc.xdc (baseline) in the same build.
 #   chan_a CARRY4 SLICE_X37 Y42..Y129, chan_b SLICE_X48 same rows
 #   B = CARRY4 #8 (Y50), fold CARRY4 #8..#41 (Y50..Y83), region X1Y1
-#   sampled taps: 0..167 plus 168+30j, j<7
+#   sampled taps: 0..167 plus 168+22j, j<8
 # =============================================================================
 # ============ chan_a : CARRY4 delay line (88 cells) ============
 set_property LOC SLICE_X37Y42   [get_cells {core/chan_a/tdl_inst/g_c4[0].u_c4}]
@@ -188,7 +188,7 @@ set_property LOC SLICE_X37Y50   [get_cells {core/chan_a/tdl_inst/u_ret}]
 # ============ chan_a : node C select LUT (tap 36) ============
 set_property BEL SLICEL.A6LUT  [get_cells {core/chan_a/tdl_inst/u_c}]
 set_property LOC SLICE_X37Y51   [get_cells {core/chan_a/tdl_inst/u_c}]
-# ============ chan_a : tap_reg capture flops (175 cells) ============
+# ============ chan_a : tap_reg capture flops (176 cells) ============
 set_property LOC SLICE_X37Y42   [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[0]}]
 set_property BEL SLICEL.AFF     [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[0]}]
 set_property LOC SLICE_X37Y42   [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[1]}]
@@ -527,18 +527,20 @@ set_property LOC SLICE_X37Y83   [get_cells {core/chan_a/tap_snap_inst/tap_reg_re
 set_property BEL SLICEL.DFF     [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[167]}]
 set_property LOC SLICE_X37Y84   [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[168]}]
 set_property BEL SLICEL.AFF     [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[168]}]
-set_property LOC SLICE_X37Y91   [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[169]}]
+set_property LOC SLICE_X37Y89   [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[169]}]
 set_property BEL SLICEL.CFF     [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[169]}]
-set_property LOC SLICE_X37Y99   [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[170]}]
+set_property LOC SLICE_X37Y95   [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[170]}]
 set_property BEL SLICEL.AFF     [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[170]}]
-set_property LOC SLICE_X37Y106   [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[171]}]
+set_property LOC SLICE_X37Y100   [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[171]}]
 set_property BEL SLICEL.CFF     [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[171]}]
-set_property LOC SLICE_X37Y114   [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[172]}]
+set_property LOC SLICE_X37Y106   [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[172]}]
 set_property BEL SLICEL.AFF     [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[172]}]
-set_property LOC SLICE_X37Y121   [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[173]}]
+set_property LOC SLICE_X37Y111   [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[173]}]
 set_property BEL SLICEL.CFF     [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[173]}]
-set_property LOC SLICE_X37Y129   [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[174]}]
+set_property LOC SLICE_X37Y117   [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[174]}]
 set_property BEL SLICEL.AFF     [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[174]}]
+set_property LOC SLICE_X37Y122   [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[175]}]
+set_property BEL SLICEL.CFF     [get_cells {core/chan_a/tap_snap_inst/tap_reg_reg[175]}]
 # ============ chan_b : CARRY4 delay line (88 cells) ============
 set_property LOC SLICE_X48Y42   [get_cells {core/chan_b/tdl_inst/g_c4[0].u_c4}]
 set_property BEL SLICEL.CARRY4  [get_cells {core/chan_b/tdl_inst/g_c4[0].u_c4}]
@@ -722,7 +724,7 @@ set_property LOC SLICE_X48Y50   [get_cells {core/chan_b/tdl_inst/u_ret}]
 # ============ chan_b : node C select LUT (tap 36) ============
 set_property BEL SLICEL.A6LUT  [get_cells {core/chan_b/tdl_inst/u_c}]
 set_property LOC SLICE_X48Y51   [get_cells {core/chan_b/tdl_inst/u_c}]
-# ============ chan_b : tap_reg capture flops (175 cells) ============
+# ============ chan_b : tap_reg capture flops (176 cells) ============
 set_property LOC SLICE_X48Y42   [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[0]}]
 set_property BEL SLICEL.AFF     [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[0]}]
 set_property LOC SLICE_X48Y42   [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[1]}]
@@ -1061,15 +1063,17 @@ set_property LOC SLICE_X48Y83   [get_cells {core/chan_b/tap_snap_inst/tap_reg_re
 set_property BEL SLICEL.DFF     [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[167]}]
 set_property LOC SLICE_X48Y84   [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[168]}]
 set_property BEL SLICEL.AFF     [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[168]}]
-set_property LOC SLICE_X48Y91   [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[169]}]
+set_property LOC SLICE_X48Y89   [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[169]}]
 set_property BEL SLICEL.CFF     [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[169]}]
-set_property LOC SLICE_X48Y99   [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[170]}]
+set_property LOC SLICE_X48Y95   [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[170]}]
 set_property BEL SLICEL.AFF     [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[170]}]
-set_property LOC SLICE_X48Y106   [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[171]}]
+set_property LOC SLICE_X48Y100   [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[171]}]
 set_property BEL SLICEL.CFF     [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[171]}]
-set_property LOC SLICE_X48Y114   [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[172]}]
+set_property LOC SLICE_X48Y106   [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[172]}]
 set_property BEL SLICEL.AFF     [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[172]}]
-set_property LOC SLICE_X48Y121   [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[173]}]
+set_property LOC SLICE_X48Y111   [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[173]}]
 set_property BEL SLICEL.CFF     [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[173]}]
-set_property LOC SLICE_X48Y129   [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[174]}]
+set_property LOC SLICE_X48Y117   [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[174]}]
 set_property BEL SLICEL.AFF     [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[174]}]
+set_property LOC SLICE_X48Y122   [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[175]}]
+set_property BEL SLICEL.CFF     [get_cells {core/chan_b/tap_snap_inst/tap_reg_reg[175]}]

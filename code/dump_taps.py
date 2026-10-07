@@ -10,7 +10,7 @@ prints what the fold really looks like. Run from code/ (needs fold_model.py).
 """
 import argparse, csv, sys, time
 from collections import Counter
-import fold_model as fm
+import fold_model3 as fm
 
 HEADER, FLEN = 0xC3, 28
 

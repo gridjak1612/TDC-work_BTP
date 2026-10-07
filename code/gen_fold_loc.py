@@ -16,7 +16,7 @@ slice of CARRY4 #C_TAP//4 on the LUT that drives S[C_TAP%4].
 
 Run from code/:   python gen_fold_loc.py      -> tdl_loc_fold.xdc
 """
-LAUNCH_W, FOLD_W, NCNT, CNT_STEP, NUM_C4 = 32, 136, 7, 30, 88
+LAUNCH_W, FOLD_W, NCNT, CNT_STEP, NUM_C4 = 32, 136, 8, 22, 88   # step 3: 8 counting taps at 22
 TWO_EDGE, C_TAP = 1, 36          # step 3: node C (must match tdc_channel_fold)
 LUTS = ["A6LUT", "B6LUT", "C6LUT", "D6LUT"]   # S0..S3 of a CARRY4 come from these
 Y0 = 42

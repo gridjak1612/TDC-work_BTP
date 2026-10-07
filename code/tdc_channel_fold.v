@@ -2,8 +2,8 @@
 // =============================================================================
 // tdc_channel_fold -- ONE TDC channel on a FOLDING delay line (folding steps 2-3).
 //   TWO_EDGE = 1 (step 3): fold_tdl launches a negative pulse per hit (node C
-//   at C_TAP, see fold_tdl). Sampling, snapshot and decoder are unchanged in
-//   step 3c: the DUMP build characterises the pulse; the decoder comes in 3d.
+//   at C_TAP, see fold_tdl) and decodes it with fold_decode2 (rising-edge
+//   reference). Counting taps 168+22j, j<8 (176 sampled bits).
 //
 // Drop-in for tdc_channel (same ports, FINE_BITS = 10). Differences:
 //   single_tdl        -> fold_tdl        (return path D -> B, loop_en gate)
@@ -31,8 +31,8 @@ module tdc_channel_fold #(
     parameter integer B_C4         = 8,    // B = tap 32
     parameter integer K            = 64,   // B -> D
     parameter integer FOLD_W       = 136,  // B .. E (rev 2: > longest lap)
-    parameter integer NCNT         = 7,
-    parameter integer CNT_STEP     = 30,   // 168 + 30j <= 348
+    parameter integer NCNT         = 8,    // step 3: 8 counting taps
+    parameter integer CNT_STEP     = 22,   // 168 + 22j <= 322; < narrowest pulse in the counting region (~40)
     parameter integer OVL_TOP      = 28,   // fold_decode: older edge sits above FOLD_W-OVL_TOP in an overlap
     parameter integer HIT_TAP      = 8,
     parameter integer TWO_EDGE     = 1,    // step 3: two-edge launch
@@ -110,8 +110,14 @@ module tdc_channel_fold #(
     assign raw_out = sampled;
 
     // ---------------------------------------------------------------- decode
-    fold_decode #(.LAUNCH_W(LAUNCH_W), .FOLD_W(FOLD_W), .NCNT(NCNT), .OVL_TOP(OVL_TOP), .FINE_BITS(FINE_BITS)) dec_inst (
-        .clk(clk), .rst(rst), .sampled(sampled), .fine(fine_out), .valid(valid_out));
+    generate if (TWO_EDGE != 0) begin : g_dec2
+        // step 3: trailing (rising) edge of the newest-but-oldest pulse, latency 4
+        fold_decode2 #(.LAUNCH_W(LAUNCH_W), .FOLD_W(FOLD_W), .NCNT(NCNT), .FINE_BITS(FINE_BITS)) dec_inst (
+            .clk(clk), .rst(rst), .sampled(sampled), .fine(fine_out), .valid(valid_out));
+    end else begin : g_dec1
+        fold_decode #(.LAUNCH_W(LAUNCH_W), .FOLD_W(FOLD_W), .NCNT(NCNT), .OVL_TOP(OVL_TOP), .FINE_BITS(FINE_BITS)) dec_inst (
+            .clk(clk), .rst(rst), .sampled(sampled), .fine(fine_out), .valid(valid_out));
+    end endgenerate
 
     reg [FINE_LATENCY-1:0] cap_pipe;
     always @(posedge clk) begin
