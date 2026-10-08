@@ -71,7 +71,9 @@ module tdc_dual_board #(
     parameter integer RO_STAGES        = 7,   // odd. Build 7 AND 11 to cross-check
     parameter integer RO_DIV_BITS      = 10,  // event period ~ 2^10 RO periods (EVENT_SRC 3 and 4)
     parameter integer DUAL_SNAP        = 1,   // step 4: dead-zone fix, 0 = old capture
-`ifdef FOLD
+`ifdef TE
+    parameter integer ENCODER_ID       = 4,   // 4 = step 6b non-folded two-edge (te_decode)
+`elsif FOLD
     parameter integer ENCODER_ID       = 1,   // 1 = folding, single edge (fold_decode)
 `else
     parameter integer ENCODER_ID       = 0,   // reported in cfg: 0 = ones-counter, single edge
@@ -92,7 +94,9 @@ module tdc_dual_board #(
 );
 
     localparam integer COARSE_BITS = 14;
-`ifdef FOLD
+`ifdef TE
+    localparam integer FINE_BITS   = 10;    // step 6b: rise + fall position, 0..~830
+`elsif FOLD
     localparam integer FINE_BITS   = 10;    // fold code 0..~512 (32 + n*120 + pos)
 `else
     localparam integer FINE_BITS   = 9;     // encoder output width (0..352)
@@ -144,6 +148,9 @@ module tdc_dual_board #(
 
     wire [1:0] src_sel    = (EVENT_SRC == 4) ? sw_s2 : FIXED_SRC;
     wire       use_cal    = (EVENT_SRC == 4) && (src_sel == SRC_DPS);
+    // Hit tie (EVENT_SRC = 4): every source except external drives both chains,
+    // so chain B takes chain A's muxed hit net (see tdc_dual_top g_mux).
+    wire       tie_b      = (TIE_CHANNELS != 0) || (src_sel != SRC_EXT);
     wire       dps_active = (EVENT_SRC == 2) || use_cal;
     wire [5:0] cfg_now    = {ENC3, DS1, src_sel};
 
@@ -198,6 +205,7 @@ module tdc_dual_board #(
         .event_a      (event_a_src),
         .event_b      (event_b_src),
         .use_cal      (use_cal),
+        .tie_b        (tie_b),
         .clear_status (rearm),
         .d_coarse     (d_coarse),
         .fine_a       (fine_a),

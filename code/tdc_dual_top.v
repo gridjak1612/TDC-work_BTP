@@ -63,6 +63,7 @@ module tdc_dual_top #(
     input  wire                   event_a,       // START (async)
     input  wire                   event_b,       // STOP  (async)
     input  wire                   use_cal,       // EVENT_MUX builds: 1 = both chains from clk_cal
+    input  wire                   tie_b,         // EVENT_MUX builds: 1 = chain B takes chain A's hit net
     input  wire                   clear_status,  // re-arm both channels
     input  wire                   ps_step_btn,   // async, calibration builds only
     input  wire                   ps_dir_btn,    // async, calibration builds only
@@ -138,8 +139,27 @@ module tdc_dual_top #(
             // per source (removed by calibration) and does not change the bins,
             // which belong to the carry chain. The select is static during a
             // run; its timing path is cut in ro_multi.xdc.
+            //
+            // HIT TIE (step 6b): with one mux LUT per chain, every source had
+            // its own untimed route to mux A and to mux B, so the A-B launch
+            // skew differed per source and per build (fold4: RO11 -222 ps,
+            // DPS +79 ps vs RO7; srcdep.py: constant across the period).
+            // Now chain B takes chain A's MUXED hit net whenever the source
+            // is tied (RO7, RO11, DPS, TIE_CHANNELS): everything downstream of
+            // u_hit_a is shared, so the A-B skew is ONE constant per build for
+            // all tied sources. External start/stop (tie_b = 0) keeps its own
+            // B path. Both LUTs are DONT_TOUCH so synthesis cannot re-merge them.
+`ifdef XILINX_SIMULATOR
             assign event_a_i = use_cal ? clk_cal_i : event_a;
-            assign event_b_i = use_cal ? clk_cal_i : event_b;
+            assign event_b_i = tie_b ? event_a_i : event_b;
+`else
+            // O = I2 ? I1 : I0  -> use_cal ? clk_cal : event_a
+            (* DONT_TOUCH = "TRUE" *)
+            LUT3 #(.INIT(8'hCA)) u_hit_a (.O(event_a_i), .I0(event_a), .I1(clk_cal_i), .I2(use_cal));
+            // O = I2 ? I0 : I1  -> tie_b ? event_a_i : event_b
+            (* DONT_TOUCH = "TRUE" *)
+            LUT3 #(.INIT(8'hAC)) u_hit_b (.O(event_b_i), .I0(event_a_i), .I1(event_b), .I2(tie_b));
+`endif
         end else if (CAL_EVENT != 0) begin : g_cal
             // Dedicated calibration build: constant-folds, no LUT in the path.
             assign event_a_i = clk_cal_i;
@@ -201,7 +221,13 @@ module tdc_dual_top #(
     wire [FINE_BITS-1:0]   fine_a_w;
     wire                   valid_a_w, ready_a_w;
 
-`ifdef FOLD
+`ifdef TE
+    // Step 6b: NON-FOLDED two-edge control (104 CARRY4 = 416 taps).
+    tdc_channel_te #(
+        .FINE_BITS(FINE_BITS), .COARSE_BITS(COARSE_BITS), .CAPTURE_LAG(CAPTURE_LAG),
+        .SYNC_TAP(SYNC_TAP), .DUAL_SNAP(DUAL_SNAP), .FINE_LATENCY(FINE_LATENCY), .RAW_W(RAW_W)
+    ) chan_a (
+`elsif FOLD
     // FOLDING channel (folding step 2). Same instance name so the placement
     // constraints keep their paths; module chosen by the FOLD define.
     tdc_channel_fold #(
@@ -236,7 +262,12 @@ module tdc_dual_top #(
     wire [FINE_BITS-1:0]   fine_b_w;
     wire                   valid_b_w, ready_b_w;
 
-`ifdef FOLD
+`ifdef TE
+    tdc_channel_te #(
+        .FINE_BITS(FINE_BITS), .COARSE_BITS(COARSE_BITS), .CAPTURE_LAG(CAPTURE_LAG),
+        .SYNC_TAP(SYNC_TAP), .DUAL_SNAP(DUAL_SNAP), .FINE_LATENCY(FINE_LATENCY), .RAW_W(RAW_W)
+    ) chan_b (
+`elsif FOLD
     tdc_channel_fold #(
         .NUM_CARRY4(NUM_CARRY4), .TDL_WIDTH(TDL_WIDTH), .FINE_BITS(FINE_BITS),
         .COARSE_BITS(COARSE_BITS), .CAPTURE_LAG(CAPTURE_LAG), .SYNC_TAP(SYNC_TAP), .DUAL_SNAP(DUAL_SNAP),
