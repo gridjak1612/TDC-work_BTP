@@ -13,7 +13,17 @@
 //   D  tap TD    return point, TD = TB + K
 //
 //   u_ret : S_B = loop_en ? (TWO_EDGE ? D : ~D) : 1
-//   u_c   : S_C = hit
+//   u_c   : S_C = hit             (C_SRC = -1, step 4)
+//           S_C = co[C_SRC]       (C_SRC >= 0, step 5 SELF-TIMED C)
+//
+// STEP 5, self-timed C: u_c is driven by a launch-section tap (C_SRC < TB),
+// so C fires a fixed delay d_C after the front passes C_SRC, independent of
+// how the hit net is routed. Lap-0 pulse width w0 = (C_TAP - C_SRC) - d_C/tau.
+// w0 must stay >= ~35 taps (fold_model3 --w0 sweep), so d_C <= ~0.9 ns with
+// C_SRC 4 / C_TAP 92. d_C is an UNTIMED route: route_c.tcl (post-route hook)
+// routes it in delay mode and check_placement_fold.tcl reports it.
+// Before C fires, the static 0->1 boundary at C reads as a falling edge at C.
+// C_SRC must be in the launch section: a fold tap would carry the pulses.
 //
 // TWO_EDGE level table (MUXCY: CO = S ? CI : DI):
 //   hit = 0 : A..B = 0;  C outputs DI = 1, so C..end = 1;  D = 1 -> S_B = 1 ->
@@ -44,6 +54,7 @@ module fold_tdl #(
     parameter integer K          = 64,    // taps B -> D
     parameter integer TWO_EDGE   = 1,
     parameter integer C_TAP      = 36,    // node C (TWO_EDGE), any CO bit, B < C < D
+    parameter integer C_SRC      = -1,    // -1: u_c = hit; else u_c = co[C_SRC], 0 <= C_SRC < TB
     // ---- simulation only (BEHAV = 1) ----
     parameter integer BEHAV      = 0,
     parameter real    BEH_TR     = 0.0174, // ns per MUXCY, rising  (measured 17.4-17.6 ps)
@@ -51,7 +62,8 @@ module fold_tdl #(
     parameter real    BEH_RET_R  = 0.95,   // D -> S_B route + LUT, D rising
     parameter real    BEH_RET_F  = 0.95,   // D -> S_B route + LUT, D falling
     parameter real    BEH_HIT_A  = 0.0,    // hit -> CYINIT
-    parameter real    BEH_HIT_C  = 0.10    // hit -> u_c -> S_C
+    parameter real    BEH_HIT_C  = 0.10,   // hit -> u_c -> S_C            (C_SRC = -1)
+    parameter real    BEH_SRC_C  = 0.60    // co[C_SRC] -> u_c -> S_C      (C_SRC >= 0)
 )(
     input  wire                     trigger,   // async hit
     input  wire                     loop_en,   // 1 = fold closed
@@ -94,9 +106,11 @@ module fold_tdl #(
         assign taps = {NT{launch_trigger}};
     end else begin : g_beh
         reg hit_a = 1'b0, hit_c = 1'b0, d_ret = 1'b1;
-        always @(launch_trigger) begin
-            hit_a <= #(BEH_HIT_A) launch_trigger;
-            hit_c <= #(BEH_HIT_C) launch_trigger;
+        always @(launch_trigger) hit_a <= #(BEH_HIT_A) launch_trigger;
+        if (C_SRC < 0) begin : g_bc_hit
+            always @(launch_trigger) hit_c <= #(BEH_HIT_C) launch_trigger;
+        end else begin : g_bc_src
+            always @(co[C_SRC]) hit_c <= #(BEH_SRC_C) co[C_SRC];
         end
         always @(co[TD]) d_ret <= #(co[TD] ? BEH_RET_R : BEH_RET_F) co[TD];
         assign s0  = RET_INIT[{loop_en, d_ret}];
@@ -117,10 +131,12 @@ module fold_tdl #(
     (* DONT_TOUCH = "TRUE" *)
     LUT2 #(.INIT(RET_INIT)) u_ret (.O(s0), .I0(co[TD]), .I1(loop_en));
 
-    // Node C select = hit. Top-level instance so its path is tdl_inst/u_c
-    // (locked by gen_fold_loc.py). With TWO_EDGE = 0, s_c is not used by s_vec.
+    // Node C select = hit (C_SRC = -1) or launch tap C_SRC (self-timed).
+    // Top-level instance so its path is tdl_inst/u_c (locked by gen_fold_loc.py).
+    // With TWO_EDGE = 0, s_c is not used by s_vec.
+    wire c_src_net = (C_SRC < 0) ? launch_trigger : co[(C_SRC < 0) ? 0 : C_SRC];
     (* DONT_TOUCH = "TRUE" *)
-    LUT1 #(.INIT(2'b10)) u_c (.O(s_c), .I0(launch_trigger));
+    LUT1 #(.INIT(2'b10)) u_c (.O(s_c), .I0(c_src_net));
 
     generate
         for (n = 0; n < NUM_CARRY4; n = n + 1) begin : g_c4
@@ -139,7 +155,8 @@ module fold_tdl #(
 `endif
 
     generate if ((K % 4) != 0 || B_C4 < 1 || (TD + 4) > NT ||
-                 (TWO_EDGE != 0 && (C_TAP <= TB || C_TAP >= TD))) begin : g_bad
+                 (TWO_EDGE != 0 && (C_TAP <= TB || C_TAP >= TD)) ||
+                 (TWO_EDGE != 0 && C_SRC >= TB)) begin : g_bad
         FOLD_TDL_BAD_GEOMETRY u_err ();
     end endgenerate
 endmodule

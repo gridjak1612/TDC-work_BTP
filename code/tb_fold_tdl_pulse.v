@@ -17,15 +17,18 @@
 //   u_k  TWO_EDGE, hit reaches C 0.8 ns late   -> EXPECTED: no pulse at all
 //        (C switches after the front passed it). Documents the skew hazard.
 //   u_1  TWO_EDGE = 0 (step-2 netlist)         -> alternating single edge
+//   u_t  step 5: SELF-TIMED C at 92 from tap 4, d_C 0.60 ns -> pulse, w0 ~53 taps
+//   u_x  step 5: self-timed, d_C 1.60 ns (> 88 taps)        -> EXPECTED: no pulse
 //
 // Pass line: "TB PASS: fold_tdl level logic". Runs to $finish by itself.
 // xsim: set top tb_fold_tdl_pulse, launch_simulation, read the log, close_sim.
 // =============================================================================
 module tb_fold_tdl_pulse;
     localparam integer NC = 88, NT = 352, TB = 32, K = 64, TD = 96, CT = 36;
+    localparam integer CT5 = 92, CS5 = 4;     // step 5 self-timed C
 
     reg hit = 1'b0, len = 1'b0, rec = 1'b0;
-    wire [NT-1:0] t_w, t_n, t_s, t_k, t_1;
+    wire [NT-1:0] t_w, t_n, t_s, t_k, t_1, t_t, t_x;
 
     fold_tdl #(.NUM_CARRY4(NC), .K(K), .TWO_EDGE(1), .C_TAP(CT), .BEHAV(1),
                .BEH_RET_R(1.05), .BEH_RET_F(0.95)) u_w (.trigger(hit), .loop_en(len), .taps(t_w));
@@ -37,22 +40,29 @@ module tb_fold_tdl_pulse;
                .BEH_HIT_C(0.80))                    u_k (.trigger(hit), .loop_en(len), .taps(t_k));
     fold_tdl #(.NUM_CARRY4(NC), .K(K), .TWO_EDGE(0), .C_TAP(CT), .BEHAV(1))
                                                     u_1 (.trigger(hit), .loop_en(len), .taps(t_1));
+    fold_tdl #(.NUM_CARRY4(NC), .K(K), .TWO_EDGE(1), .C_TAP(CT5), .C_SRC(CS5), .BEHAV(1),
+               .BEH_SRC_C(0.60))                    u_t (.trigger(hit), .loop_en(len), .taps(t_t));
+    fold_tdl #(.NUM_CARRY4(NC), .K(K), .TWO_EDGE(1), .C_TAP(CT5), .C_SRC(CS5), .BEHAV(1),
+               .BEH_SRC_C(1.60))                    u_x (.trigger(hit), .loop_en(len), .taps(t_x));
 
     fold_mon #(.TWO_EDGE(1), .TB(TB), .TD(TD), .CT(CT), .NT(NT)) m_w (.taps(t_w), .rec(rec));
     fold_mon #(.TWO_EDGE(1), .TB(TB), .TD(TD), .CT(CT), .NT(NT)) m_n (.taps(t_n), .rec(rec));
     fold_mon #(.TWO_EDGE(1), .TB(TB), .TD(TD), .CT(CT), .NT(NT)) m_s (.taps(t_s), .rec(rec));
     fold_mon #(.TWO_EDGE(1), .TB(TB), .TD(TD), .CT(CT), .NT(NT)) m_k (.taps(t_k), .rec(rec));
     fold_mon #(.TWO_EDGE(0), .TB(TB), .TD(TD), .CT(CT), .NT(NT)) m_1 (.taps(t_1), .rec(rec));
+    fold_mon #(.TWO_EDGE(1), .TB(TB), .TD(TD), .CT(CT5), .NT(NT)) m_t (.taps(t_t), .rec(rec));
+    fold_mon #(.TWO_EDGE(1), .TB(TB), .TD(TD), .CT(CT5), .NT(NT)) m_x (.taps(t_x), .rec(rec));
 
     integer errors = 0;
     integer t_hit;
 
-    task clear_all; begin m_w.clear; m_n.clear; m_s.clear; m_k.clear; m_1.clear; end endtask
+    task clear_all; begin m_w.clear; m_n.clear; m_s.clear; m_k.clear; m_1.clear; m_t.clear; m_x.clear; end endtask
 
     task static_all(input [8*24-1:0] when); begin
         errors = errors + m_w.static_check("u_w", when) + m_n.static_check("u_n", when)
                         + m_s.static_check("u_s", when) + m_k.static_check("u_k", when)
-                        + m_1.static_check("u_1", when);
+                        + m_1.static_check("u_1", when)
+                        + m_t.static_check("u_t", when) + m_x.static_check("u_x", when);
     end endtask
 
     // record a quiet window: no transition anywhere at B or D
@@ -60,11 +70,12 @@ module tb_fold_tdl_pulse;
         clear_all; rec = 1'b1; #30; rec = 1'b0;
         errors = errors + m_w.quiet_check("u_w", when) + m_n.quiet_check("u_n", when)
                         + m_s.quiet_check("u_s", when) + m_k.quiet_check("u_k", when)
-                        + m_1.quiet_check("u_1", when);
+                        + m_1.quiet_check("u_1", when)
+                        + m_t.quiet_check("u_t", when) + m_x.quiet_check("u_x", when);
     end endtask
 
     initial begin
-        $display("TB: fold_tdl level logic, B=%0d C=%0d D=%0d", TB, CT, TD);
+        $display("TB: fold_tdl level logic, B=%0d C=%0d D=%0d (self-timed: C=%0d from tap %0d)", TB, CT, TD, CT5, CS5);
         #20 len = 1'b1;                       // armed, line low: loop closed
         #50;
         static_all("static, loop closed");
@@ -82,6 +93,8 @@ module tb_fold_tdl_pulse;
         errors = errors + m_s.lap_check("u_s (skew .4)", t_hit, 1, 0);
         errors = errors + m_k.lap_check("u_k (skew .8)", t_hit, 0, 0);   // expect NO pulse
         errors = errors + m_1.lap_check("u_1 (1 edge)", t_hit, 1, 0);
+        errors = errors + m_t.lap_check("u_t (self .6)", t_hit, 1, 0);
+        errors = errors + m_x.lap_check("u_x (self 1.6)", t_hit, 0, 0); // expect NO pulse
 
         // ---- hit falls with the loop open: back to static
         #30 hit = 1'b0;
@@ -96,7 +109,7 @@ module tb_fold_tdl_pulse;
         #6 rec = 1'b0;
         $display("---- open loop (loop_en = 0), 6 ns after the hit");
         errors = errors + m_w.open_check("u_w") + m_n.open_check("u_n") + m_s.open_check("u_s")
-                        + m_1.open_check("u_1");
+                        + m_1.open_check("u_1") + m_t.open_check("u_t");
         #30 hit = 1'b0;
         #40 len = 1'b1;
         #30;

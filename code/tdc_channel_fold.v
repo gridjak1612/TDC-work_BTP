@@ -36,7 +36,8 @@ module tdc_channel_fold #(
     parameter integer OVL_TOP      = 28,   // fold_decode: older edge sits above FOLD_W-OVL_TOP in an overlap
     parameter integer HIT_TAP      = 8,
     parameter integer TWO_EDGE     = 1,    // step 3: two-edge launch
-    parameter integer C_TAP        = 36    // node C, B < C < D
+    parameter integer C_TAP        = 92,   // node C, B < C < D (step 5: 92, was 36)
+    parameter integer C_SRC        = 4     // step 5 self-timed C from launch tap 4; -1 = hit net (step 4)
 )(
     input  wire                    clk,
     input  wire                    rst,
@@ -59,7 +60,7 @@ module tdc_channel_fold #(
     // ---------------------------------------------------------------- chain
     wire [TDL_WIDTH-1:0] tdl_taps;
     reg                  loop_en;
-    fold_tdl #(.NUM_CARRY4(NUM_CARRY4), .B_C4(B_C4), .K(K), .TWO_EDGE(TWO_EDGE), .C_TAP(C_TAP)) tdl_inst (
+    fold_tdl #(.NUM_CARRY4(NUM_CARRY4), .B_C4(B_C4), .K(K), .TWO_EDGE(TWO_EDGE), .C_TAP(C_TAP), .C_SRC(C_SRC)) tdl_inst (
         .trigger(event_cond), .loop_en(loop_en), .taps(tdl_taps));
 
     wire sync_src = tdl_taps[SYNC_TAP];
