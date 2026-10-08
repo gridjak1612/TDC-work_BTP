@@ -16,6 +16,12 @@ SUM = 1                                        # step 4: fine = code_rise + code
 ZRUN = 6                                       # zeros required above a rising edge
 SW = LAUNCH_W + FOLD_W + NCNT
 E_TAP = LAUNCH_W + FOLD_W                      # first counting tap = 168
+# Node C geometry (generator only -- decode() does not depend on it).
+#   C_SRC = -1 : C driven by the hit net (step 4). F0 exists before the hit.
+#   C_SRC >= 0 : self-timed C (step 5). F0 is born AT C when C fires; before
+#                that the static 0->1 boundary at C reads as a fall at C.
+C_TAP, C_SRC = 36, -1
+W0_RANGE, DW_RANGE = (48, 64), (-2, 16)
 
 
 # ----------------------------------------------------------- RTL mirror
@@ -94,6 +100,10 @@ def edges_at(t, lap_r, w0, dw):
         w = w0 - k * dw
         if k == 0:
             r = t
+            if C_SRC >= 0:                       # not born before C fires
+                out.append((r, "r"))
+                out.append((max(C_TAP, r + w), "f"))
+                continue
         else:
             r = LAUNCH_W + (t - (LAUNCH_W + k * lap_r))
         f = r + w
@@ -115,7 +125,7 @@ def level(p, edges):
 
 def snapshot(t, rng, lap_r, w0, dw, bubble_p):
     if t < 0:                                        # before the hit: static
-        bits = [0 if tap_of(j) < LAUNCH_W + 4 else 1 for j in range(SW)]
+        bits = [0 if tap_of(j) < C_TAP else 1 for j in range(SW)]
         return bits
     edges = edges_at(t, lap_r, w0, dw)          # keep edges past the chain end: their pulse body still covers the top taps
     # launch only ever sees R0 / F0
@@ -181,8 +191,8 @@ def gen(path, n, seed):
     lines, bad, n_valid, n_inval_clean = [], 0, 0, 0
     for i in range(n):
         lap_r = rng.uniform(106, 126)                # rising lap, taps
-        w0 = rng.uniform(48, 64)                     # width at launch
-        dw = rng.uniform(-2, 16)                     # narrowing per lap
+        w0 = rng.uniform(*W0_RANGE)                  # width at launch
+        dw = rng.uniform(*DW_RANGE)                  # narrowing per lap
         kind = rng.random()
         if kind < 0.04:
             t = rng.uniform(-10, -0.1)
@@ -231,12 +241,18 @@ def check(vec_path, out_path):
 
 
 def main():
+    global C_TAP, C_SRC, W0_RANGE, DW_RANGE
     ap = argparse.ArgumentParser()
     ap.add_argument("--gen")
     ap.add_argument("--n", type=int, default=4000)
     ap.add_argument("--seed", type=int, default=3)
     ap.add_argument("--check", nargs=2)
+    ap.add_argument("--c-tap", type=int, default=C_TAP, help="node C tap (generator)")
+    ap.add_argument("--c-src", type=int, default=C_SRC, help="-1 hit-driven C, else self-timed")
+    ap.add_argument("--w0", type=float, nargs=2, default=W0_RANGE, help="lap-0 width range, taps")
+    ap.add_argument("--dw", type=float, nargs=2, default=DW_RANGE, help="narrowing per lap range, taps")
     a = ap.parse_args()
+    C_TAP, C_SRC, W0_RANGE, DW_RANGE = a.c_tap, a.c_src, tuple(a.w0), tuple(a.dw)
     if a.gen:
         sys.exit(0 if gen(a.gen, a.n, a.seed) else 1)
     if a.check:

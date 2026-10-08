@@ -17,7 +17,7 @@ slice of CARRY4 #C_TAP//4 on the LUT that drives S[C_TAP%4].
 Run from code/:   python gen_fold_loc.py      -> tdl_loc_fold.xdc
 """
 LAUNCH_W, FOLD_W, NCNT, CNT_STEP, NUM_C4 = 32, 136, 8, 22, 88   # step 3: 8 counting taps at 22
-TWO_EDGE, C_TAP = 1, 36          # step 3: node C (must match tdc_channel_fold)
+TWO_EDGE, C_TAP = 1, 92          # node C (must match tdc_channel_fold); step 5: 92 (was 36)
 LUTS = ["A6LUT", "B6LUT", "C6LUT", "D6LUT"]   # S0..S3 of a CARRY4 come from these
 Y0 = 42
 CHAINS = [("chan_a", 37), ("chan_b", 48)]
@@ -49,6 +49,8 @@ for name, x in CHAINS:
         L.append(f"# ============ {name} : node C select LUT (tap {C_TAP}) ============")
         L.append(f"set_property BEL SLICEL.{LUTS[C_TAP % 4]}  [get_cells {{core/{name}/tdl_inst/u_c}}]")
         L.append(f"set_property LOC SLICE_X{x}Y{Y0 + C_TAP // 4}   [get_cells {{core/{name}/tdl_inst/u_c}}]")
+        # step 5: the untimed d_C path enters on the fastest LUT input
+        L.append(f"set_property LOCK_PINS {{I0:A6}}  [get_cells {{core/{name}/tdl_inst/u_c}}]")
     L.append(f"# ============ {name} : tap_reg capture flops ({LAUNCH_W+FOLD_W+NCNT} cells) ============")
     for j in range(LAUNCH_W + FOLD_W + NCNT):
         t = sampled_to_tap(j)
