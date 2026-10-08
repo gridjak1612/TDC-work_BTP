@@ -16,6 +16,7 @@ SUM = 1                                        # step 4: fine = code_rise + code
 ZRUN = 6                                       # zeros required above a rising edge
 SW = LAUNCH_W + FOLD_W + NCNT
 E_TAP = LAUNCH_W + FOLD_W                      # first counting tap = 168
+C_TAP = 80                                     # node C (step 5: self-timed from tap 0)
 
 
 # ----------------------------------------------------------- RTL mirror
@@ -96,7 +97,7 @@ def edges_at(t, lap_r, w0, dw):
             r = t
         else:
             r = LAUNCH_W + (t - (LAUNCH_W + k * lap_r))
-        f = r + w
+        f = r + w if k else max(r + w, C_TAP)       # F0 sits at C until C switches
         if k == 0 or r >= LAUNCH_W:
             out.append((r, "r"))
         if k == 0 or f >= LAUNCH_W:
@@ -115,7 +116,7 @@ def level(p, edges):
 
 def snapshot(t, rng, lap_r, w0, dw, bubble_p):
     if t < 0:                                        # before the hit: static
-        bits = [0 if tap_of(j) < LAUNCH_W + 4 else 1 for j in range(SW)]
+        bits = [0 if tap_of(j) < C_TAP else 1 for j in range(SW)]
         return bits
     edges = edges_at(t, lap_r, w0, dw)          # keep edges past the chain end: their pulse body still covers the top taps
     # launch only ever sees R0 / F0

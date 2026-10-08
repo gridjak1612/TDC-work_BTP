@@ -13,8 +13,8 @@
 // DUTs (same stimulus):
 //   u_w  TWO_EDGE, return slower when D rises  -> pulse should WIDEN per lap
 //   u_n  TWO_EDGE, return slower when D falls  -> pulse should NARROW per lap
-//   u_s  TWO_EDGE, hit reaches C 0.4 ns late   -> narrower pulse, still valid
-//   u_k  TWO_EDGE, hit reaches C 0.8 ns late   -> EXPECTED: no pulse at all
+//   u_s  TWO_EDGE, C select 0.4 ns late        -> narrower pulse, still valid
+//   u_k  TWO_EDGE, C select 1.6 ns late (> chain 0->C) -> EXPECTED: no pulse at all
 //        (C switches after the front passed it). Documents the skew hazard.
 //   u_1  TWO_EDGE = 0 (step-2 netlist)         -> alternating single edge
 //
@@ -22,7 +22,7 @@
 // xsim: set top tb_fold_tdl_pulse, launch_simulation, read the log, close_sim.
 // =============================================================================
 module tb_fold_tdl_pulse;
-    localparam integer NC = 88, NT = 352, TB = 32, K = 64, TD = 96, CT = 36;
+    localparam integer NC = 88, NT = 352, TB = 32, K = 64, TD = 96, CT = 80;
 
     reg hit = 1'b0, len = 1'b0, rec = 1'b0;
     wire [NT-1:0] t_w, t_n, t_s, t_k, t_1;
@@ -34,7 +34,7 @@ module tb_fold_tdl_pulse;
     fold_tdl #(.NUM_CARRY4(NC), .K(K), .TWO_EDGE(1), .C_TAP(CT), .BEHAV(1),
                .BEH_HIT_C(0.40))                    u_s (.trigger(hit), .loop_en(len), .taps(t_s));
     fold_tdl #(.NUM_CARRY4(NC), .K(K), .TWO_EDGE(1), .C_TAP(CT), .BEHAV(1),
-               .BEH_HIT_C(0.80))                    u_k (.trigger(hit), .loop_en(len), .taps(t_k));
+               .BEH_HIT_C(1.60))                    u_k (.trigger(hit), .loop_en(len), .taps(t_k));
     fold_tdl #(.NUM_CARRY4(NC), .K(K), .TWO_EDGE(0), .C_TAP(CT), .BEHAV(1))
                                                     u_1 (.trigger(hit), .loop_en(len), .taps(t_1));
 
@@ -80,7 +80,7 @@ module tb_fold_tdl_pulse;
         errors = errors + m_w.lap_check("u_w (widen)",  t_hit, 1, 1);
         errors = errors + m_n.lap_check("u_n (narrow)", t_hit, 1, -1);
         errors = errors + m_s.lap_check("u_s (skew .4)", t_hit, 1, 0);
-        errors = errors + m_k.lap_check("u_k (skew .8)", t_hit, 0, 0);   // expect NO pulse
+        errors = errors + m_k.lap_check("u_k (skew1.6)", t_hit, 0, 0);   // expect NO pulse
         errors = errors + m_1.lap_check("u_1 (1 edge)", t_hit, 1, 0);
 
         // ---- hit falls with the loop open: back to static

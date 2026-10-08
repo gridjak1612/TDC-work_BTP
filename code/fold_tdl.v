@@ -43,7 +43,8 @@ module fold_tdl #(
     parameter integer B_C4       = 8,     // B = CO[0] of this CARRY4 = tap 32
     parameter integer K          = 64,    // taps B -> D
     parameter integer TWO_EDGE   = 1,
-    parameter integer C_TAP      = 36,    // node C (TWO_EDGE), any CO bit, B < C < D
+    parameter integer C_TAP      = 80,    // node C (TWO_EDGE), any CO bit, B < C < D
+    parameter integer C_SRC      = 0,     // step 5: C select = chain tap C_SRC (self-timed); -1 = hit net (step 3/4)
     // ---- simulation only (BEHAV = 1) ----
     parameter integer BEHAV      = 0,
     parameter real    BEH_TR     = 0.0174, // ns per MUXCY, rising  (measured 17.4-17.6 ps)
@@ -51,7 +52,7 @@ module fold_tdl #(
     parameter real    BEH_RET_R  = 0.95,   // D -> S_B route + LUT, D rising
     parameter real    BEH_RET_F  = 0.95,   // D -> S_B route + LUT, D falling
     parameter real    BEH_HIT_A  = 0.0,    // hit -> CYINIT
-    parameter real    BEH_HIT_C  = 0.10    // hit -> u_c -> S_C
+    parameter real    BEH_HIT_C  = 0.10    // hit (or tap C_SRC) -> u_c -> S_C
 )(
     input  wire                     trigger,   // async hit
     input  wire                     loop_en,   // 1 = fold closed
@@ -94,10 +95,9 @@ module fold_tdl #(
         assign taps = {NT{launch_trigger}};
     end else begin : g_beh
         reg hit_a = 1'b0, hit_c = 1'b0, d_ret = 1'b1;
-        always @(launch_trigger) begin
-            hit_a <= #(BEH_HIT_A) launch_trigger;
-            hit_c <= #(BEH_HIT_C) launch_trigger;
-        end
+        wire c_in = (C_SRC < 0) ? launch_trigger : co[(C_SRC < 0) ? 0 : C_SRC];
+        always @(launch_trigger) hit_a <= #(BEH_HIT_A) launch_trigger;
+        always @(c_in)           hit_c <= #(BEH_HIT_C) c_in;
         always @(co[TD]) d_ret <= #(co[TD] ? BEH_RET_R : BEH_RET_F) co[TD];
         assign s0  = RET_INIT[{loop_en, d_ret}];
         assign s_c = (TWO_EDGE != 0) ? hit_c : 1'b1;
@@ -120,7 +120,12 @@ module fold_tdl #(
     // Node C select = hit. Top-level instance so its path is tdl_inst/u_c
     // (locked by gen_fold_loc.py). With TWO_EDGE = 0, s_c is not used by s_vec.
     (* DONT_TOUCH = "TRUE" *)
-    LUT1 #(.INIT(2'b10)) u_c (.O(s_c), .I0(launch_trigger));
+    // Self-timed (C_SRC >= 0): S_C follows the launched front at tap C_SRC, so
+    // the pulse width = chain time C_SRC->C minus a FIXED placed route, the
+    // same for every hit source. C_SRC < 0: hit net (steps 3/4, width depends
+    // on the source: 300 ps spread measured in step 5a).
+    wire u_c_in = (C_SRC < 0) ? launch_trigger : co[(C_SRC < 0) ? 0 : C_SRC];
+    LUT1 #(.INIT(2'b10)) u_c (.O(s_c), .I0(u_c_in));
 
     generate
         for (n = 0; n < NUM_CARRY4; n = n + 1) begin : g_c4
@@ -139,7 +144,8 @@ module fold_tdl #(
 `endif
 
     generate if ((K % 4) != 0 || B_C4 < 1 || (TD + 4) > NT ||
-                 (TWO_EDGE != 0 && (C_TAP <= TB || C_TAP >= TD))) begin : g_bad
+                 (TWO_EDGE != 0 && (C_TAP <= TB || C_TAP >= TD)) ||
+                 (C_SRC >= TB)) begin : g_bad
         FOLD_TDL_BAD_GEOMETRY u_err ();
     end endgenerate
 endmodule

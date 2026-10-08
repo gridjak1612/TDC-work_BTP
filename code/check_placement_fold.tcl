@@ -22,7 +22,7 @@ while {[gets $fh line] >= 0} {
 close $fh
 puts "tdl_loc_fold.xdc: $n_lines LOC/BEL constraints, matched $n_ok"
 # Step 3: node C. MUST match C_TAP in tdc_channel_fold.v / gen_fold_loc.py.
-set c_tap 36
+set c_tap 80
 set c_c4  [expr {$c_tap / 4}]
 set c_bit [expr {$c_tap % 4}]
 set c_bel [lindex {SLICEL.A6LUT SLICEL.B6LUT SLICEL.C6LUT SLICEL.D6LUT} $c_bit]
