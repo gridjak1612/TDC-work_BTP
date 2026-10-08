@@ -37,7 +37,7 @@ module tdc_channel_fold #(
     parameter integer HIT_TAP      = 8,
     parameter integer TWO_EDGE     = 1,    // step 3: two-edge launch
     parameter integer C_TAP        = 80,   // node C, B < C < D (step 5: self-timed)
-    parameter integer C_SRC        = 0     // C select from chain tap 0; -1 = hit net (steps 3/4)
+    parameter integer C_SRC        = 4     // C select from chain tap 0; -1 = hit net (steps 3/4)
 )(
     input  wire                    clk,
     input  wire                    rst,
