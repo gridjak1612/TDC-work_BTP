@@ -27,7 +27,7 @@ module snapshot_fold #(
     parameter integer WIDTH   = 159,
     parameter integer DEPTH   = 4,
     parameter integer HIT_BIT = 8,
-    parameter integer SRL     = 1
+    parameter integer SRL     = 0
 )(
     input  wire             clk,
     input  wire             rst,
