@@ -16,6 +16,10 @@
 // S2 forms SA = sum_k A_k and SB = sum_k B_k (narrow 8-operand sums) next to lx;
 // S3 adds lx + SA + 4*SB. Same function (bit-exact), same latency 4, about +22 FF.
 // ARCH = 1 keeps the v3 structure (for comparison builds).
+// v5 (ARCH = 3, default): v4 made S1 worse (-0.372, the weighted B sum is as deep
+// as L_k) and created an 8-operand S2 (-0.495). ARCH 3 pipelines S1 itself:
+// S1a registers two halves of L_k (groups 0..QS-1 and QS..NG-1), S1b adds them;
+// S2/S3/S4 are v3's (half sums, 3-operand total, saturate). LATENCY = 5.
 //
 //   C = lc + S + FOLD_W * X
 //   lc : popcount of the 32 raw launch taps (ones-counter, bubble tolerant)
@@ -32,6 +36,8 @@
 // Sub-encoder (Zhou Fig. 8): groups of 5 samples (4 level changes) -> a
 // 5-input function gives {num, local sum}; group g adds local_sum + 4g*num.
 //
+//   ARCH = 3 (v5, latency 5): S1a L_lo/L_hi; S1b L_k = L_lo + L_hi, lx = lc + FOLD_W*X;
+//                             S2 H0, H1; S3 lx + H0 + H1; S4 saturate.
 //   ARCH = 2 (v4)                                ARCH = 1 (v3)
 //   S1  A_k, B_k per sub-segment; lc; X          L_k per sub-segment; lc; X
 //   S2  SA = sum A_k, SB = sum B_k; lc+FOLD_W*X  H0, H1 (half sums of L_k); lc+FOLD_W*X
@@ -44,7 +50,7 @@ module fold_decode_z #(
     parameter integer NCNT      = 8,
     parameter integer M         = 8,
     parameter integer FINE_BITS = 11,
-    parameter integer ARCH      = 2       // 2 = v4 (A/B split, default), 1 = v3
+    parameter integer ARCH      = 3       // 3 = v5 (S1 pipelined, latency 5, default); 2 = v4; 1 = v3
 )(
     input  wire                            clk,
     input  wire                            rst,
@@ -63,6 +69,11 @@ module fold_decode_z #(
     endfunction
     localparam integer LKW = clog2(NT*(NT-1)/2);
     localparam integer E0  = LAUNCH_W + FOLD_W; // index of cnt0
+    localparam integer LATENCY = (ARCH == 3) ? 5 : 4;
+    // ARCH 3: L_k = L_lo (groups 0..QS-1, positions 0..4QS-1) + L_hi (groups QS..NG-1)
+    localparam integer QS  = (NG + 1) / 2;                                   // 3 for NG = 5
+    localparam integer LLW = clog2((4*QS) * (4*QS - 1) / 2);                 // 66 -> 7 bits
+    localparam integer LHW = clog2(NT*(NT-1)/2 - (4*QS)*(4*QS - 1)/2);       // 87 -> 7 bits
 
     // ------------------------------------------------------------ S1
     // A_k = sum_g lsv_g <= 6*NG; B_k = sum_g g*nmv_g <= 4*NG*(NG-1)/2
@@ -73,6 +84,8 @@ module fold_decode_z #(
     wire [LKW*M-1:0] lk_c;
     wire [AW*M-1:0]  a_c;
     wire [BW*M-1:0]  b_c;
+    wire [LLW*M-1:0] lo_c;
+    wire [LHW*M-1:0] hi_c;
     genvar k, jj, g;
     generate
         for (k = 0; k < M; k = k + 1) begin : g_k
@@ -98,20 +111,28 @@ module fold_decode_z #(
             reg [LKW-1:0] lk;
             reg [AW-1:0]  ak;
             reg [BW-1:0]  bk;
+            reg [LLW-1:0] lo;
+            reg [LHW-1:0] hi;
             integer q;
             always @(*) begin
                 lk = {LKW{1'b0}};
                 ak = {AW{1'b0}};
                 bk = {BW{1'b0}};
+                lo = {LLW{1'b0}};
+                hi = {LHW{1'b0}};
                 for (q = 0; q < NG; q = q + 1) begin
                     lk = lk + lsv[3*q +: 3] + 4 * q * nmv[3*q +: 3];
                     ak = ak + lsv[3*q +: 3];
                     bk = bk + q * nmv[3*q +: 3];
+                    if (q < QS) lo = lo + lsv[3*q +: 3] + 4 * q * nmv[3*q +: 3];
+                    else        hi = hi + lsv[3*q +: 3] + 4 * q * nmv[3*q +: 3];
                 end
             end
             assign lk_c[LKW*k +: LKW] = lk;   // ARCH 1 only (trimmed otherwise)
             assign a_c [AW*k  +: AW]  = ak;   // ARCH 2 only
             assign b_c [BW*k  +: BW]  = bk;
+            assign lo_c[LLW*k +: LLW] = lo;   // ARCH 3 only
+            assign hi_c[LHW*k +: LHW] = hi;
         end
     endgenerate
 
@@ -126,77 +147,121 @@ module fold_decode_z #(
     end
     wire [4:0] x_c = {nr_c, 1'b0} + {4'd0, ~sampled[E0]};
 
-    reg [6:0] lc_1;
-    reg [4:0] x_1;
-    always @(posedge clk) begin
-        if (rst) begin lc_1 <= 0; x_1 <= 0; end
-        else     begin lc_1 <= lc_c; x_1 <= x_c; end
-    end
-    wire [13:0] lx_c = {7'd0, lc_1} + FOLD_W * x_1;
-
-    reg          lz_2;
-    reg [13:0]   lx_2;
-    always @(posedge clk) begin
-        if (rst) begin lz_2 <= 1'b1; lx_2 <= 0; end
-        else     begin lz_2 <= (lc_1 == 7'd0); lx_2 <= lx_c; end
-    end
-
-    wire [15:0] tot_c;
+    wire [15:0] tot_c;     // operand sum, aligned with lz_s, registered in S3
+    wire        lz_s;      // lc == 0, same alignment
     integer p;
-    generate if (ARCH == 1) begin : g_v3
-        // ------------------------------------------------ v3: S1 L_k, S2 half sums
-        reg [LKW*M-1:0] lk_1;
+    localparam integer MH = M / 2;
+    localparam integer HW = clog2(MH * (NT*(NT-1)/2));  // half-sum width (612 -> 10 bits for M = 8)
+    generate if (ARCH == 3) begin : g_v5
+        // ------------------------------------------------ S1a: L_lo, L_hi; lc; X
+        reg [LLW*M-1:0] lo_1;
+        reg [LHW*M-1:0] hi_1;
+        reg [6:0]       lc_1;
+        reg [4:0]       x_1;
         always @(posedge clk) begin
-            if (rst) lk_1 <= 0; else lk_1 <= lk_c;
+            if (rst) begin lo_1 <= 0; hi_1 <= 0; lc_1 <= 0; x_1 <= 0; end
+            else     begin lo_1 <= lo_c; hi_1 <= hi_c; lc_1 <= lc_c; x_1 <= x_c; end
         end
-        localparam integer MH = M / 2;
-        localparam integer HW = clog2(MH * (NT*(NT-1)/2));  // 612 -> 10 bits for M = 8
+        // ------------------------------------------------ S1b: L_k; lx = lc + FOLD_W*X
+        reg [LKW*M-1:0] lk_c3;
+        always @(*) begin
+            for (p = 0; p < M; p = p + 1)
+                lk_c3[LKW*p +: LKW] = lo_1[LLW*p +: LLW] + hi_1[LHW*p +: LHW];
+        end
+        reg [LKW*M-1:0] lk_1b;
+        reg [13:0]      lx_1b;
+        reg             lz_1b;
+        always @(posedge clk) begin
+            if (rst) begin lk_1b <= 0; lx_1b <= 0; lz_1b <= 1'b1; end
+            else     begin lk_1b <= lk_c3; lx_1b <= {7'd0, lc_1} + FOLD_W * x_1; lz_1b <= (lc_1 == 7'd0); end
+        end
+        // ------------------------------------------------ S2: half sums (v3)
         reg [HW-1:0] h0_c, h1_c;
         always @(*) begin
             h0_c = {HW{1'b0}};
             h1_c = {HW{1'b0}};
             for (p = 0; p < MH; p = p + 1) begin
-                h0_c = h0_c + lk_1[LKW*p        +: LKW];
-                h1_c = h1_c + lk_1[LKW*(p + MH) +: LKW];
+                h0_c = h0_c + lk_1b[LKW*p        +: LKW];
+                h1_c = h1_c + lk_1b[LKW*(p + MH) +: LKW];
             end
         end
         reg [HW-1:0] h0_2, h1_2;
+        reg [13:0]   lx_2;
+        reg          lz_2;
         always @(posedge clk) begin
-            if (rst) begin h0_2 <= 0; h1_2 <= 0; end
-            else     begin h0_2 <= h0_c; h1_2 <= h1_c; end
+            if (rst) begin h0_2 <= 0; h1_2 <= 0; lx_2 <= 0; lz_2 <= 1'b1; end
+            else     begin h0_2 <= h0_c; h1_2 <= h1_c; lx_2 <= lx_1b; lz_2 <= lz_1b; end
         end
         assign tot_c = {2'b00, lx_2} + {{(16-HW){1'b0}}, h0_2} + {{(16-HW){1'b0}}, h1_2};
-    end else begin : g_v4
-        // ------------------------------------------------ v4: S1 A_k/B_k, S2 SA/SB
-        reg [AW*M-1:0] a_1;
-        reg [BW*M-1:0] b_1;
+        assign lz_s  = lz_2;
+    end else begin : g_v34
+        reg [6:0] lc_1;
+        reg [4:0] x_1;
         always @(posedge clk) begin
-            if (rst) begin a_1 <= 0; b_1 <= 0; end
-            else     begin a_1 <= a_c; b_1 <= b_c; end
+            if (rst) begin lc_1 <= 0; x_1 <= 0; end
+            else     begin lc_1 <= lc_c; x_1 <= x_c; end
         end
-        reg [SAW-1:0] sa_c;
-        reg [SBW-1:0] sb_c;
-        always @(*) begin
-            sa_c = {SAW{1'b0}};
-            sb_c = {SBW{1'b0}};
-            for (p = 0; p < M; p = p + 1) begin
-                sa_c = sa_c + a_1[AW*p +: AW];
-                sb_c = sb_c + b_1[BW*p +: BW];
+        wire [13:0] lx_c = {7'd0, lc_1} + FOLD_W * x_1;
+        reg          lz_2;
+        reg [13:0]   lx_2;
+        always @(posedge clk) begin
+            if (rst) begin lz_2 <= 1'b1; lx_2 <= 0; end
+            else     begin lz_2 <= (lc_1 == 7'd0); lx_2 <= lx_c; end
+        end
+        assign lz_s = lz_2;
+        if (ARCH == 1) begin : g_v3
+            // -------------------------------------------- v3: S1 L_k, S2 half sums
+            reg [LKW*M-1:0] lk_1;
+            always @(posedge clk) begin
+                if (rst) lk_1 <= 0; else lk_1 <= lk_c;
             end
+            reg [HW-1:0] h0_c, h1_c;
+            always @(*) begin
+                h0_c = {HW{1'b0}};
+                h1_c = {HW{1'b0}};
+                for (p = 0; p < MH; p = p + 1) begin
+                    h0_c = h0_c + lk_1[LKW*p        +: LKW];
+                    h1_c = h1_c + lk_1[LKW*(p + MH) +: LKW];
+                end
+            end
+            reg [HW-1:0] h0_2, h1_2;
+            always @(posedge clk) begin
+                if (rst) begin h0_2 <= 0; h1_2 <= 0; end
+                else     begin h0_2 <= h0_c; h1_2 <= h1_c; end
+            end
+            assign tot_c = {2'b00, lx_2} + {{(16-HW){1'b0}}, h0_2} + {{(16-HW){1'b0}}, h1_2};
+        end else begin : g_v4
+            // -------------------------------------------- v4: S1 A_k/B_k, S2 SA/SB
+            reg [AW*M-1:0] a_1;
+            reg [BW*M-1:0] b_1;
+            always @(posedge clk) begin
+                if (rst) begin a_1 <= 0; b_1 <= 0; end
+                else     begin a_1 <= a_c; b_1 <= b_c; end
+            end
+            reg [SAW-1:0] sa_c;
+            reg [SBW-1:0] sb_c;
+            always @(*) begin
+                sa_c = {SAW{1'b0}};
+                sb_c = {SBW{1'b0}};
+                for (p = 0; p < M; p = p + 1) begin
+                    sa_c = sa_c + a_1[AW*p +: AW];
+                    sb_c = sb_c + b_1[BW*p +: BW];
+                end
+            end
+            reg [SAW-1:0] sa_2;
+            reg [SBW-1:0] sb_2;
+            always @(posedge clk) begin
+                if (rst) begin sa_2 <= 0; sb_2 <= 0; end
+                else     begin sa_2 <= sa_c; sb_2 <= sb_c; end
+            end
+            assign tot_c = {2'b00, lx_2} + {{(16-SAW){1'b0}}, sa_2} + {{(14-SBW){1'b0}}, sb_2, 2'b00};
         end
-        reg [SAW-1:0] sa_2;
-        reg [SBW-1:0] sb_2;
-        always @(posedge clk) begin
-            if (rst) begin sa_2 <= 0; sb_2 <= 0; end
-            else     begin sa_2 <= sa_c; sb_2 <= sb_c; end
-        end
-        assign tot_c = {2'b00, lx_2} + {{(16-SAW){1'b0}}, sa_2} + {{(14-SBW){1'b0}}, sb_2, 2'b00};
     end endgenerate
     reg [15:0] tot_3;
     reg        ok_3, lz_3;
     always @(posedge clk) begin
         if (rst) begin tot_3 <= 0; ok_3 <= 1'b0; lz_3 <= 1'b1; end
-        else     begin tot_3 <= tot_c; ok_3 <= ~lz_2; lz_3 <= lz_2; end
+        else     begin tot_3 <= tot_c; ok_3 <= ~lz_s; lz_3 <= lz_s; end
     end
 
     // ------------------------------------------------------------ S4
@@ -209,7 +274,7 @@ module fold_decode_z #(
         end
     end
 
-    generate if ((FOLD_W % M) != 0 || (M % 2) != 0 || NT > 63 || (ARCH != 1 && ARCH != 2) || SBW > 14) begin : g_bad
+    generate if ((FOLD_W % M) != 0 || (M % 2) != 0 || NT > 63 || (ARCH < 1 || ARCH > 3) || SBW > 14) begin : g_bad
         FOLD_DECODE_Z_BAD_PARAMS u_err ();
     end endgenerate
 endmodule

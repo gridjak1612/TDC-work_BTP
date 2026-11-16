@@ -38,6 +38,7 @@ module tdc_channel_fold #(
     parameter integer TWO_EDGE     = 1,    // step 3: two-edge launch
     parameter integer C_TAP        = 36,   // node C, B < C < D
     parameter integer Z_M          = 8,    // FOLD_Z: fold_decode_z sub-segments (8; M = 4 fails timing in stage 1)
+    parameter integer Z_ARCH       = 3,    // FOLD_Z: fold_decode_z structure (3 = v5, latency 5; 1 = v3, latency 4)
 `ifdef CAP2
     parameter integer CAP_MODE     = 2     // CAP2: two-stage capture decided from the sampled taps
 `else
@@ -72,7 +73,7 @@ module tdc_channel_fold #(
 
     // Decoder latency (clock edges from its input to fine/valid)
 `ifdef FOLD_Z
-    localparam integer DEC_LAT = 4;    // fold_decode_z
+    localparam integer DEC_LAT = (Z_ARCH == 3) ? 5 : 4;    // fold_decode_z (must match its LATENCY)
 `else
     localparam integer DEC_LAT = 5;    // fold_decode2
 `endif
@@ -147,7 +148,7 @@ module tdc_channel_fold #(
     generate if (TWO_EDGE != 0) begin : g_dec2
 `ifdef FOLD_Z
         // Option 3: Zhou-style sum of all edge positions, FINE_BITS = 11, latency 4
-        fold_decode_z #(.LAUNCH_W(LAUNCH_W), .FOLD_W(FOLD_W), .NCNT(NCNT), .M(Z_M), .FINE_BITS(FINE_BITS)) dec_inst (
+        fold_decode_z #(.LAUNCH_W(LAUNCH_W), .FOLD_W(FOLD_W), .NCNT(NCNT), .M(Z_M), .FINE_BITS(FINE_BITS), .ARCH(Z_ARCH)) dec_inst (
             .clk(clk), .rst(rst), .sampled(dec_in), .fine(fine_out), .valid(valid_out));
 `else
         // step 3: trailing (rising) edge of the newest-but-oldest pulse, latency 4
