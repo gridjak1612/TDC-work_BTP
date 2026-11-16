@@ -37,7 +37,7 @@ def parse(buf):
             bad += 1; buf.pop(0); continue
         del buf[:FLEN]
         raw = int.from_bytes(f[1:23], "big")
-        fine = ((f[23] << 8) | f[24]) & 0x3FF
+        fine = (f[23] << 8) | f[24]          # all 16 bits: FOLD_Z fine is 11-bit (was & 0x3FF)
         out.append(dict(raw=f"{raw & ((1 << fm.SW) - 1):0{(fm.SW + 3) // 4}x}", fine=fine, valid=f[25] & 1, seq=f[26]))
     return out, skipped, bad
 
