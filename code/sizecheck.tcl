@@ -12,6 +12,8 @@
 #     report the worst path of ANY kind; channel runs stay reg->reg. Every run
 #     prints the worst slack into each fold_decode_z stage (S1..S4).
 #     fold_decode_z v3: S2/S3 rebalanced (latency 4 kept).
+# v4: fold_decode_z ARCH 2 (A/B split S1) is the default; decz8v3 keeps ARCH 1;
+#     stage lines keyed on lc_1 (both ARCHs); input delay on input ports only.
 #
 # Run in a "Vivado 2025.2 Tcl Shell" (non-project mode), NOT the GUI console
 # with the project open:
@@ -107,7 +109,7 @@ proc fold_xdc {} {
 # worst setup slack into each fold_decode_z stage (empty for fold_decode2)
 proc stage_slack {} {
     set out {}
-    if {![llength [get_cells -quiet -hier -filter {NAME =~ *lk_1_reg*}]]} { return "" }
+    if {![llength [get_cells -quiet -hier -filter {NAME =~ *lc_1_reg*}]]} { return "" }
     foreach {st pat} {S1 {*_1_reg*} S2 {*_2_reg*} S3 {*_3_reg*} S4 {*/fine_reg* fine_reg* */valid_reg* valid_reg*}} {
         set cells {}
         foreach pp $pat {
@@ -143,7 +145,7 @@ proc run_ooc {tag top files generics defines} {
     if {$dec_only} {
         # standalone decoder: the input port stands for a register (capture
         # stage) -> time port -> S1 too; 0.5 ns ~ clock-to-out + local route
-        set_input_delay  -clock clk 0.5 [get_ports -filter {NAME != clk}]
+        set_input_delay  -clock clk 0.5 [get_ports -filter {DIRECTION == IN && NAME != clk}]
         set_output_delay -clock clk 0.0 [all_outputs]
     }
     report_utilization -file "$odir/${tag}_synth_util.rpt"
@@ -176,6 +178,7 @@ set chan_files {ooc_chan_wrap.v tdc_channel_fold.v fold_tdl.v tdc_frontend.v cap
                 snapshot_fold.v snapshot.v fold_decode_z.v fold_decode2.v bubble_correction.v fold_decode.v}
 run_ooc dec2   fold_decode2  {bubble_correction.v fold_decode2.v} {}    {}
 run_ooc decz8  fold_decode_z {fold_decode_z.v}                    {M=8} {}
+run_ooc decz8v3 fold_decode_z {fold_decode_z.v}                   {M=8 ARCH=1} {}
 run_ooc ch_ref ooc_chan_wrap $chan_files {}                    {}
 run_ooc ch_z   ooc_chan_wrap $chan_files {FINE_BITS=11 Z_M=8}    {FOLD_Z=1}
 run_ooc ch_zc  ooc_chan_wrap $chan_files {FINE_BITS=11 Z_M=8}    {FOLD_Z=1 CAP2=1}
