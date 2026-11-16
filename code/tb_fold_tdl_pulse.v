@@ -22,7 +22,7 @@
 // xsim: set top tb_fold_tdl_pulse, launch_simulation, read the log, close_sim.
 // =============================================================================
 module tb_fold_tdl_pulse;
-    localparam integer NC = 88, NT = 352, TB = 32, K = 64, TD = 96, CT = 36;
+    localparam integer NC = 88, NT = 352, TB = 32, K = 64, TD = 96, CT = 44;
 
     reg hit = 1'b0, len = 1'b0, rec = 1'b0;
     wire [NT-1:0] t_w, t_n, t_s, t_k, t_1;
@@ -115,7 +115,7 @@ endmodule
 // -----------------------------------------------------------------------------
 module fold_mon #(
     parameter integer TWO_EDGE = 1,
-    parameter integer TB = 32, TD = 96, CT = 36, NT = 352
+    parameter integer TB = 32, TD = 96, CT = 44, NT = 352
 )(
     input wire [NT-1:0] taps,
     input wire          rec

@@ -43,7 +43,7 @@ module fold_tdl #(
     parameter integer B_C4       = 8,     // B = CO[0] of this CARRY4 = tap 32
     parameter integer K          = 64,    // taps B -> D
     parameter integer TWO_EDGE   = 1,
-    parameter integer C_TAP      = 36,    // node C (TWO_EDGE), any CO bit, B < C < D
+    parameter integer C_TAP      = 44,    // node C (TWO_EDGE), any CO bit, B < C < D
     // ---- simulation only (BEHAV = 1) ----
     parameter integer BEHAV      = 0,
     parameter real    BEH_TR     = 0.0174, // ns per MUXCY, rising  (measured 17.4-17.6 ps)

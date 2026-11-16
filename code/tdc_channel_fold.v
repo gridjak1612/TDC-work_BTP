@@ -36,7 +36,7 @@ module tdc_channel_fold #(
     parameter integer OVL_TOP      = 28,   // fold_decode: older edge sits above FOLD_W-OVL_TOP in an overlap
     parameter integer HIT_TAP      = 8,
     parameter integer TWO_EDGE     = 1,    // step 3: two-edge launch
-    parameter integer C_TAP        = 36,   // node C, B < C < D
+    parameter integer C_TAP        = 44,   // node C, B < C < D
     parameter integer Z_M          = 8,    // FOLD_Z: fold_decode_z sub-segments (8; M = 4 fails timing in stage 1)
     parameter integer Z_ARCH       = 3,    // FOLD_Z: fold_decode_z structure (3 = v5, latency 5; 1 = v3, latency 4)
 `ifdef CAP2

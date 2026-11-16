@@ -15,10 +15,12 @@
 # Needed: the narrowest pulses sit ~17 taps below the median (both dumps), and
 # every pulse must stay wider than the counting-tap pitch CNT_STEP = 22, so the
 # median must be >= ~42 taps. WMAX keeps the pulse well inside a lap.
+# 2026-11-17: C_TAP 36 -> 44 after build 4243a6b (hit LUT pinned at Y51)
+# predicted A 38.2..38.7 / B 41.8..46.3 taps, i.e. below WMIN.
 # Also checks that the hit LUT (core/g_mux.u_hit_*) landed where
 # hit_loc_fold.xdc put it, if that file is in use.
 # =============================================================================
-set C_TAP  36        ;# must match tdc_channel_fold.v / gen_fold_loc.py
+set C_TAP  44        ;# must match tdc_channel_fold.v / gen_fold_loc.py
 set TAP_PS 17.3      ;# ps per tap (dump_taps: 17.26)
 set WMIN   42
 set WMAX   75
@@ -59,7 +61,7 @@ proc pw_lut {cell corner} {
 set pw_bad {}
 set c_c4  [expr {$C_TAP / 4}]
 set c_bit [expr {$C_TAP % 4}]
-foreach {ch hit_cell want_loc} {chan_a core/g_mux.u_hit_a SLICE_X36Y51 chan_b core/g_mux.u_hit_b SLICE_X49Y51} {
+foreach {ch hit_cell want_loc} {chan_a core/g_mux.u_hit_a SLICE_X36Y53 chan_b core/g_mux.u_hit_b SLICE_X49Y53} {
     set t "core/$ch/tdl_inst"
     set cy  "$t/g_c4\[0\].u_c4/CYINIT"
     set uc  "$t/u_c/I0"
