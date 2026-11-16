@@ -7,7 +7,7 @@
 // =============================================================================
 module ooc_chan_wrap #(
     parameter integer FINE_BITS = 10,
-    parameter integer Z_M       = 4
+    parameter integer Z_M       = 8
 )(
     input  wire                 clk,
     input  wire                 rst,

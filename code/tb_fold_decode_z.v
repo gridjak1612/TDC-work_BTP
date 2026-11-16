@@ -6,7 +6,7 @@
 //   Add fold_z_vectors.txt to sim_1 so Vivado copies it next to xsim.
 // =============================================================================
 module tb_fold_decode_z #(
-    parameter integer M = 4             // must match the M the vectors were labelled with (fold_model_z.M)
+    parameter integer M = 8             // must match the M the vectors were labelled with (fold_model_z.M)
 );
     localparam integer LAUNCH_W = 32, FOLD_W = 136, NCNT = 8, FINE_BITS = 11;
     localparam integer SW = LAUNCH_W + FOLD_W + NCNT;

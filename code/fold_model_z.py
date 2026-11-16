@@ -6,7 +6,7 @@ Code (11 bits):
     C = lc + S + FOLD_W * X
   lc : popcount of the 32 RAW launch taps (ones-counter, bubble tolerant)
   S  : Zhou interleaved sum. Sub-segment k (k = 0..M-1) is
-         [launch tap 31] + fold taps k, k+M, ..., + [cnt0]   (FOLD_W/M + 2 samples: 36 for M = 4)
+         [launch tap 31] + fold taps k, k+M, ..., k+16M + [cnt0]      (19 samples, M = 8)
        every level change into sample j (j = 1..18) adds j-1. For a bubble-free
        sub-segment an edge at fold position p adds ceil((p-k)/M); summed over k
        that is exactly p (0..136). So S = sum of the positions of ALL edges in the fold.
@@ -29,7 +29,7 @@ import fold_model3 as fm
 
 LAUNCH_W, FOLD_W, NCNT = fm.LAUNCH_W, fm.FOLD_W, fm.NCNT
 SW = fm.SW
-M = 4          # size_reduction_v2 (was 8; identical codes on all 1177 real ea73937 snapshots)
+M = 8
 FINE_BITS = 11
 FMAX = (1 << FINE_BITS) - 1
 

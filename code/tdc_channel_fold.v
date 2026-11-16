@@ -37,7 +37,7 @@ module tdc_channel_fold #(
     parameter integer HIT_TAP      = 8,
     parameter integer TWO_EDGE     = 1,    // step 3: two-edge launch
     parameter integer C_TAP        = 36,   // node C, B < C < D
-    parameter integer Z_M          = 4,    // FOLD_Z: fold_decode_z sub-segments (4 or 8)
+    parameter integer Z_M          = 8,    // FOLD_Z: fold_decode_z sub-segments (8; M = 4 fails timing in stage 1)
 `ifdef CAP2
     parameter integer CAP_MODE     = 2     // CAP2: two-stage capture decided from the sampled taps
 `else
