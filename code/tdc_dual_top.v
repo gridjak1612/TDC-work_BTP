@@ -138,8 +138,27 @@ module tdc_dual_top #(
             // per source (removed by calibration) and does not change the bins,
             // which belong to the carry chain. The select is static during a
             // run; its timing path is cut in ro_multi.xdc.
+            //
+            // Pulse-width fix (2026-11-17): this LUT drives BOTH the chain start
+            // (CYINIT, tap 0) and node C's select LUT u_c. The two-edge pulse is
+            // born with width = (route to CYINIT + 36 taps) - (route to u_c + LUT),
+            // so an unplaced LUT made the width build-dependent (chain A: ~49 taps
+            // in one build, ~32 in the next -> pulses slipped between counting
+            // taps). It is now an explicit DONT_TOUCH LUT3 (no merging with the
+            // board-level source select) and hit_loc_fold.xdc pins it in the
+            // slice next to node C, so the u_c branch is short and the CYINIT
+            // branch ~9 rows long in every build. check_pulse_width.tcl checks
+            // the result after implementation.
+`ifdef XILINX_SIMULATOR
             assign event_a_i = use_cal ? clk_cal_i : event_a;
             assign event_b_i = use_cal ? clk_cal_i : event_b;
+`else
+            // O = I2 ? I1 : I0  with I0 = event, I1 = clk_cal, I2 = use_cal -> INIT 8'hCA
+            (* DONT_TOUCH = "TRUE" *)
+            LUT3 #(.INIT(8'hCA)) u_hit_a (.O(event_a_i), .I0(event_a), .I1(clk_cal_i), .I2(use_cal));
+            (* DONT_TOUCH = "TRUE" *)
+            LUT3 #(.INIT(8'hCA)) u_hit_b (.O(event_b_i), .I0(event_b), .I1(clk_cal_i), .I2(use_cal));
+`endif
         end else if (CAL_EVENT != 0) begin : g_cal
             // Dedicated calibration build: constant-folds, no LUT in the path.
             assign event_a_i = clk_cal_i;
