@@ -71,7 +71,9 @@ module tdc_dual_board #(
     parameter integer RO_STAGES        = 7,   // odd. Build 7 AND 11 to cross-check
     parameter integer RO_DIV_BITS      = 10,  // event period ~ 2^10 RO periods (EVENT_SRC 3 and 4)
     parameter integer DUAL_SNAP        = 1,   // step 4: dead-zone fix, 0 = old capture
-`ifdef FOLD
+`ifdef FOLD_Z
+    parameter integer ENCODER_ID       = 5,   // 5 = folding, Zhou-style sum of all edges (fold_decode_z)
+`elsif FOLD
     parameter integer ENCODER_ID       = 1,   // 1 = folding, single edge (fold_decode)
 `else
     parameter integer ENCODER_ID       = 0,   // reported in cfg: 0 = ones-counter, single edge
@@ -86,13 +88,15 @@ module tdc_dual_board #(
     input  wire        ev_a_ext,      // M14 servo0  external START
     input  wire        ev_b_ext,      // M16 servo1  external STOP
     input  wire        sw_autorearm,  // V2  sw0
-    input  wire [1:0]  sw_src,        // U2 sw1 = bit0, U1 sw2 = bit1  (EVENT_SRC = 4 only)
+    input  wire [1:0]  sw_src,        // T2 = bit0, U1 = bit1 (see constraint.xdc; EVENT_SRC = 4 only)
     output wire [15:0] led,
     output wire        uart_txd       // U11
 );
 
     localparam integer COARSE_BITS = 14;
-`ifdef FOLD
+`ifdef FOLD_Z
+    localparam integer FINE_BITS   = 11;    // fold_decode_z code 0..2047 (frame carries 11 bits)
+`elsif FOLD
     localparam integer FINE_BITS   = 10;    // fold code 0..~512 (32 + n*120 + pos)
 `else
     localparam integer FINE_BITS   = 9;     // encoder output width (0..352)
@@ -109,7 +113,11 @@ module tdc_dual_board #(
     localparam integer CAL_EVENT_MODE = (EVENT_SRC == 2 || EVENT_SRC == 4) ? 1 : 0;
     localparam integer EVENT_MUX_MODE = (EVENT_SRC == 4) ? 1 : 0;
     localparam [2:0]   ENC3 = ENCODER_ID;
+`ifdef CAP2
+    localparam [0:0]   DS1  = 1'b0;     // CAP2 capture: no dual snapshot (cfg bit 2 = 0)
+`else
     localparam [0:0]   DS1  = (DUAL_SNAP != 0) ? 1'b1 : 1'b0;
+`endif
 
     // -------------------------------------------------------------------------
     // Core-side wires

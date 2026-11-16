@@ -22,12 +22,16 @@
 //   capture_enable >= 3 edges after rst is released, by which time every
 //   history stage that can be read holds post-reset samples.
 // SRL = 0: the original 6-stage flip-flop pipeline, unchanged.
+// SHORT = 1 (CAP2, capture_fold2.v): tap_reg -> pipe0 only; `stream` = pipe0
+//   feeds the decoder every clock and the channel decides the capture from
+//   pipe0's own launch taps. pipe1 / `captured` exist only for raw_out (DUMP).
 // =============================================================================
 module snapshot_fold #(
     parameter integer WIDTH   = 159,
     parameter integer DEPTH   = 4,
     parameter integer HIT_BIT = 8,
-    parameter integer SRL     = 0
+    parameter integer SRL     = 0,
+    parameter integer SHORT   = 0     // 1 = CAP2 two-stage capture (see below)
 )(
     input  wire             clk,
     input  wire             rst,
@@ -35,14 +39,35 @@ module snapshot_fold #(
     input  wire             use_prev,
     input  wire [WIDTH-1:0] din,
     output reg  [WIDTH-1:0] captured,
-    output wire             prev_hit
+    output wire             prev_hit,
+    output wire [WIDTH-1:0] stream     // SHORT = 1: pipe0, read by the decoder every clock
 );
     // sampling flop: name and attributes unchanged (tdl_loc_fold.xdc locks tap_reg_reg[*])
     (* SHREG_EXTRACT = "NO", DONT_TOUCH = "TRUE" *)
     reg [WIDTH-1:0] tap_reg;
     always @(posedge clk) tap_reg <= din;
 
-    generate if (SRL == 0) begin : g_ff
+    generate if (SHORT != 0) begin : g_short
+        // CAP2: tap_reg (sampling) -> pipe0 (metastability settling) only.
+        // The decoder reads pipe0 continuously; the channel decides the capture
+        // from pipe0's own launch taps one clock later, so the snapshot that
+        // goes with a capture is the one in pipe1. pipe1 and `captured` feed
+        // only raw_out (DUMP builds); with raw_out unused synthesis trims both.
+        (* SHREG_EXTRACT = "NO" *)
+        reg [WIDTH-1:0] pipe0;
+        reg [WIDTH-1:0] pipe1;
+        always @(posedge clk) begin
+            pipe0 <= tap_reg;
+            pipe1 <= pipe0;
+        end
+        always @(posedge clk) begin
+            if (rst)                 captured <= {WIDTH{1'b0}};
+            else if (capture_enable) captured <= pipe1;
+        end
+        assign stream   = pipe0;
+        assign prev_hit = 1'b0;
+
+    end else if (SRL == 0) begin : g_ff
         reg [WIDTH-1:0] pipe [0:DEPTH-1];
         integer i;
         always @(posedge clk) begin
@@ -56,6 +81,7 @@ module snapshot_fold #(
             end
         end
         assign prev_hit = pipe[DEPTH-1][HIT_BIT];
+        assign stream   = {WIDTH{1'b0}};
 
     end else begin : g_srl
         localparam integer L = DEPTH - 1;          // SRL length: sh[k] == pipe[k+1]
@@ -71,6 +97,7 @@ module snapshot_fold #(
             end
         end
         assign prev_hit = hh[L-1];                 // == pipe[DEPTH-1][HIT_BIT]
+        assign stream   = {WIDTH{1'b0}};
 
         // One SRL16E per bit, D = pipe0, Q = shift[A] (shift[0] = newest),
         // shift[k] == pipe[k+1]: A = DEPTH-3 -> pipe[DEPTH-2] (default edge),
@@ -93,7 +120,7 @@ module snapshot_fold #(
         end
     end endgenerate
 
-    generate if (DEPTH < 3 || DEPTH > 17) begin : g_bad
+    generate if (SHORT == 0 && (DEPTH < 3 || DEPTH > 17)) begin : g_bad
         SNAPSHOT_FOLD_BAD_DEPTH u_err ();
     end endgenerate
 endmodule

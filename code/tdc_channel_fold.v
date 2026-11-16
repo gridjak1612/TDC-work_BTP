@@ -36,7 +36,13 @@ module tdc_channel_fold #(
     parameter integer OVL_TOP      = 28,   // fold_decode: older edge sits above FOLD_W-OVL_TOP in an overlap
     parameter integer HIT_TAP      = 8,
     parameter integer TWO_EDGE     = 1,    // step 3: two-edge launch
-    parameter integer C_TAP        = 36    // node C, B < C < D
+    parameter integer C_TAP        = 36,   // node C, B < C < D
+    parameter integer Z_M          = 4,    // FOLD_Z: fold_decode_z sub-segments (4 or 8)
+`ifdef CAP2
+    parameter integer CAP_MODE     = 2     // CAP2: two-stage capture decided from the sampled taps
+`else
+    parameter integer CAP_MODE     = 0     // 0: capture_controller + 6-stage snapshot_fold (DUAL_SNAP)
+`endif
 )(
     input  wire                    clk,
     input  wire                    rst,
@@ -64,11 +70,29 @@ module tdc_channel_fold #(
 
     wire sync_src = tdl_taps[SYNC_TAP];
 
+    // Decoder latency (clock edges from its input to fine/valid)
+`ifdef FOLD_Z
+    localparam integer DEC_LAT = 4;    // fold_decode_z
+`else
+    localparam integer DEC_LAT = 5;    // fold_decode2
+`endif
+
     // ---------------------------------------------------------------- capture
-    wire capture_enable;
-    capture_controller cap_ctrl_inst (
-        .capture_clk(clk), .rst(rst), .stop_pulse(sync_src),
-        .clear_status(clear_status), .capture_enable(capture_enable), .done(done));
+    wire          capture_enable;
+    wire [SW-1:0] stream;              // CAP2: pipe0, the decoder input every clock
+    generate if (CAP_MODE == 2) begin : g_cap2
+        // 2 of 3 launch taps around HIT_TAP: one bubble cannot move the decision
+        wire hit_now = (stream[HIT_TAP-1] & stream[HIT_TAP]) |
+                       (stream[HIT_TAP]   & stream[HIT_TAP+1]) |
+                       (stream[HIT_TAP-1] & stream[HIT_TAP+1]);
+        cap_fold2 cap_ctrl_inst (
+            .clk(clk), .rst(rst), .hit_in(hit_now), .clear_status(clear_status),
+            .capture(capture_enable), .done(done));
+    end else begin : g_cap0
+        capture_controller cap_ctrl_inst (
+            .capture_clk(clk), .rst(rst), .stop_pulse(sync_src),
+            .clear_status(clear_status), .capture_enable(capture_enable), .done(done));
+    end endgenerate
 
     // Event level, synchronised, for the loop gate only.
     (* ASYNC_REG = "TRUE" *) reg hs0 = 1'b0;
@@ -96,39 +120,67 @@ module tdc_channel_fold #(
 
     wire [SW-1:0] sampled;
     wire          prev_hit;
-    wire          use_prev = (DUAL_SNAP != 0) && prev_hit;
+    wire          use_prev = (CAP_MODE == 0) && (DUAL_SNAP != 0) && prev_hit;
 
-    snapshot_fold #(.WIDTH(SW), .DEPTH(CAPTURE_LAG), .HIT_BIT(HIT_TAP)) tap_snap_inst (
+    // tap_snap_inst stays outside any generate block: tdl_loc_fold.xdc locks
+    // chan_x/tap_snap_inst/tap_reg_reg[*] by full name.
+    snapshot_fold #(.WIDTH(SW), .DEPTH(CAPTURE_LAG), .HIT_BIT(HIT_TAP), .SHORT(CAP_MODE == 2)) tap_snap_inst (
         .clk(clk), .rst(rst), .capture_enable(capture_enable), .use_prev(use_prev),
-        .din(sampled_in), .captured(sampled), .prev_hit(prev_hit));
+        .din(sampled_in), .captured(sampled), .prev_hit(prev_hit), .stream(stream));
 
-    snapshot_pipeline #(.WIDTH(COARSE_BITS), .DEPTH(CAPTURE_LAG)) coarse_snap_inst (
-        .clk(clk), .rst(rst), .capture_enable(capture_enable),
-        .din(coarse_count), .captured(coarse_out),
-        .use_prev(use_prev), .top_now());
+    generate if (CAP_MODE == 2) begin : g_cc2
+        coarse_cap2 #(.WIDTH(COARSE_BITS)) coarse_snap_inst (
+            .clk(clk), .rst(rst), .capture(capture_enable), .din(coarse_count), .held(coarse_out));
+    end else begin : g_cc0
+        snapshot_pipeline #(.WIDTH(COARSE_BITS), .DEPTH(CAPTURE_LAG)) coarse_snap_inst (
+            .clk(clk), .rst(rst), .capture_enable(capture_enable),
+            .din(coarse_count), .captured(coarse_out),
+            .use_prev(use_prev), .top_now());
+    end endgenerate
 
+    // raw_out: the snapshot that was decoded (held; trimmed when unused, DUMP = 0)
     assign raw_out = sampled;
+    // CAP_MODE 2: the decoder reads pipe0 every clock; CAP_MODE 0: the held snapshot
+    wire [SW-1:0] dec_in = (CAP_MODE == 2) ? stream : sampled;
 
     // ---------------------------------------------------------------- decode
     generate if (TWO_EDGE != 0) begin : g_dec2
+`ifdef FOLD_Z
+        // Option 3: Zhou-style sum of all edge positions, FINE_BITS = 11, latency 4
+        fold_decode_z #(.LAUNCH_W(LAUNCH_W), .FOLD_W(FOLD_W), .NCNT(NCNT), .M(Z_M), .FINE_BITS(FINE_BITS)) dec_inst (
+            .clk(clk), .rst(rst), .sampled(dec_in), .fine(fine_out), .valid(valid_out));
+`else
         // step 3: trailing (rising) edge of the newest-but-oldest pulse, latency 4
         fold_decode2 #(.LAUNCH_W(LAUNCH_W), .FOLD_W(FOLD_W), .NCNT(NCNT), .FINE_BITS(FINE_BITS)) dec_inst (
-            .clk(clk), .rst(rst), .sampled(sampled), .fine(fine_out), .valid(valid_out));
+            .clk(clk), .rst(rst), .sampled(dec_in), .fine(fine_out), .valid(valid_out));
+`endif
     end else begin : g_dec1
         fold_decode #(.LAUNCH_W(LAUNCH_W), .FOLD_W(FOLD_W), .NCNT(NCNT), .OVL_TOP(OVL_TOP), .FINE_BITS(FINE_BITS)) dec_inst (
-            .clk(clk), .rst(rst), .sampled(sampled), .fine(fine_out), .valid(valid_out));
+            .clk(clk), .rst(rst), .sampled(dec_in), .fine(fine_out), .valid(valid_out));
     end endgenerate
 
-    reg [FINE_LATENCY-1:0] cap_pipe;
-    always @(posedge clk) begin
-        if (rst) cap_pipe <= {FINE_LATENCY{1'b0}};
-        else     cap_pipe <= {cap_pipe[FINE_LATENCY-2:0], capture_enable};
-    end
-    assign ready = cap_pipe[FINE_LATENCY-1];
+    generate if (CAP_MODE == 2) begin : g_rdy2
+        // capture is high in cycle e+2 for sample e; the decoder shows sample e
+        // during cycle e+1+DEC_LAT, so ready = capture delayed by DEC_LAT-1.
+        reg [DEC_LAT-2:0] rdy_pipe;
+        always @(posedge clk) begin
+            if (rst) rdy_pipe <= {(DEC_LAT-1){1'b0}};
+            else     rdy_pipe <= {rdy_pipe[DEC_LAT-3:0], capture_enable};
+        end
+        assign ready = rdy_pipe[DEC_LAT-2];
+    end else begin : g_rdy0
+        reg [FINE_LATENCY-1:0] cap_pipe;
+        always @(posedge clk) begin
+            if (rst) cap_pipe <= {FINE_LATENCY{1'b0}};
+            else     cap_pipe <= {cap_pipe[FINE_LATENCY-2:0], capture_enable};
+        end
+        assign ready = cap_pipe[FINE_LATENCY-1];
+    end endgenerate
 
     generate if (SYNC_TAP >= LAUNCH_W || HIT_TAP >= LAUNCH_W ||
                  (LAUNCH_W + FOLD_W + CNT_STEP*(NCNT-1)) >= TDL_WIDTH ||
-                 FINE_LATENCY < 11) begin : g_bad
+                 FINE_LATENCY < 11 ||
+                 (CAP_MODE == 2 && (TWO_EDGE == 0 || HIT_TAP < 1 || HIT_TAP + 1 >= LAUNCH_W))) begin : g_bad
         TDC_CHANNEL_FOLD_BAD_PARAMS u_err ();
     end endgenerate
 endmodule

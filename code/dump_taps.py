@@ -10,7 +10,10 @@ prints what the fold really looks like. Run from code/ (needs fold_model.py).
 """
 import argparse, csv, sys, time
 from collections import Counter
+import importlib
 import fold_model3 as fm
+if "--model" in sys.argv:            # e.g. --model fold_model_z for FOLD_Z builds
+    fm = importlib.import_module(sys.argv[sys.argv.index("--model") + 1])
 
 HEADER, FLEN = 0xC3, 28
 
@@ -119,6 +122,7 @@ def main():
     ap.add_argument("--port"); ap.add_argument("--baud", type=int, default=2000000)
     ap.add_argument("--seconds", type=float, default=30); ap.add_argument("--out")
     ap.add_argument("--analyse"); ap.add_argument("--show", type=int, default=12)
+    ap.add_argument("--model", default="fold_model3", help="fold_model3 (fold_decode2) or fold_model_z (FOLD_Z)")
     a = ap.parse_args()
     if a.analyse:
         rows = [dict(raw=r["raw"], fine=int(r["fine"]), valid=int(r["valid"]), seq=int(r["seq"]))
