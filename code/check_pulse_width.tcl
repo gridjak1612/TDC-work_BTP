@@ -59,6 +59,7 @@ proc pw_lut {cell corner} {
 }
 
 set pw_bad {}
+set pw_res [dict create]   ;# ch -> {wlo whi corner_line}, read by build_report.tcl
 set c_c4  [expr {$C_TAP / 4}]
 set c_bit [expr {$C_TAP % 4}]
 foreach {ch hit_cell want_loc} {chan_a core/g_mux.u_hit_a SLICE_X36Y53 chan_b core/g_mux.u_hit_b SLICE_X49Y53} {
@@ -95,6 +96,7 @@ foreach {ch hit_cell want_loc} {chan_a core/g_mux.u_hit_a SLICE_X36Y53 chan_b co
     if {[llength $ws]} {
         set wlo [tcl::mathfunc::min {*}$ws]; set whi [tcl::mathfunc::max {*}$ws]
         puts [format "%s: predicted pulse width %.1f .. %.1f taps (need %d .. %d)" $ch $wlo $whi $WMIN $WMAX]
+        dict set pw_res $ch [list $wlo $whi $line]
         if {$wlo < $WMIN} { lappend pw_bad [format "%s: pulse too narrow (%.1f < %d taps)" $ch $wlo $WMIN] }
         if {$whi > $WMAX} { lappend pw_bad [format "%s: pulse too wide (%.1f > %d taps)" $ch $whi $WMAX] }
     }
