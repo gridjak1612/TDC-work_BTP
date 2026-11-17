@@ -19,11 +19,38 @@ set pb_bit [file join $bitdir "${tag}_${h}.bit"]
 if {![file exists $pb_bit]} {
     error "program_board.tcl: $pb_bit does not exist (build_report.tcl did not pass for this tag/hash?)"
 }
+# Vivado 2025.2: current_hw_server / current_hw_target only WARN (no error, empty
+# result) when nothing is connected, so test the returned value, not catch.
 catch {open_hw_manager}
-if {[catch {current_hw_server}]} { connect_hw_server }
-if {[catch {current_hw_target}]} { open_hw_target }
-set pb_dev [lindex [get_hw_devices -quiet xc7s50*] 0]
-if {$pb_dev eq ""} { error "program_board.tcl: no xc7s50 device on the JTAG chain" }
+if {[llength [get_hw_servers -quiet]] == 0} { connect_hw_server }
+set pb_tgt ""
+catch {set pb_tgt [current_hw_target -quiet]}
+if {$pb_tgt eq ""} {
+    # a freshly launched hw_server may not have enumerated the cable yet: rescan + retry
+    set pb_tgts [get_hw_targets -quiet]
+    for {set pb_i 0} {$pb_i < 4 && [llength $pb_tgts] == 0} {incr pb_i} {
+        puts "program_board.tcl: no JTAG target yet, rescanning ([expr {$pb_i + 1}]/4)"
+        after 2000
+        catch {refresh_hw_server -quiet}
+        set pb_tgts [get_hw_targets -quiet]
+    }
+    if {[llength $pb_tgts] == 0} {
+        error "program_board.tcl: no JTAG target after 4 rescans (board power switch, USB in the PROG/UART port, another Hardware Manager or hw_server holding the cable?)"
+    }
+    puts "JTAG targets: $pb_tgts"
+    open_hw_target [lindex $pb_tgts 0]
+}
+# current_hw_target can return a target that is not OPEN (no devices listed):
+# if no device is visible, (re)open the target once and look again.
+set pb_devs [get_hw_devices -quiet]
+if {[llength $pb_devs] == 0} {
+    puts "program_board.tcl: no devices listed, opening the hw target"
+    if {[catch {open_hw_target} pb_e]} { puts "  open_hw_target: $pb_e" }
+    set pb_devs [get_hw_devices -quiet]
+}
+set pb_dev ""
+foreach d $pb_devs { if {[string match -nocase *xc7s50* $d]} { set pb_dev $d; break } }
+if {$pb_dev eq ""} { error "program_board.tcl: no xc7s50 device on the JTAG chain (devices seen: '$pb_devs')" }
 current_hw_device $pb_dev
 refresh_hw_device -update_hw_probes false $pb_dev
 set_property PROBES.FILE {} $pb_dev
