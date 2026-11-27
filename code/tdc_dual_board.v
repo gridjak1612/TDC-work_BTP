@@ -78,7 +78,23 @@ module tdc_dual_board #(
 `else
     parameter integer ENCODER_ID       = 0,   // reported in cfg: 0 = ones-counter, single edge
 `endif
-    parameter integer DUMP             = 0    // 1 = send raw channel-A snapshots (frame v5, 0xC3)
+    parameter integer DUMP             = 0,   // 1 = send raw channel-A snapshots (frame v5, 0xC3)
+    // ---- Step 4: dead time (FOLD + CAP2 builds) ----------------------------
+    // LOOP_MODE 2 = fold loop always closed; COARSE_MODE 1 = coarse read at ready.
+    // DT_MODE 1 (EVENT_SRC 4 only, needs LOOP_MODE 2 + COARSE_MODE 1 + dt_ro.xdc):
+    //   sw_src = 00 selects the dead-time generator instead of the external pins:
+    //   both chains get bursts of DT_NPULSE ring-oscillator pulses (period swept by
+    //   dt_measure), the channels re-arm themselves, and the UART carries DT frames
+    //   (header 0xA8, dt_read.py). sw_src 01/10/11 (RO7, RO11, DPS) work exactly as
+    //   before (normal v4 frames, board re-arm), so precision is measured on the
+    //   same bitstream.
+    parameter integer LOOP_MODE         = 0,
+    parameter integer COARSE_MODE       = 0,
+    parameter integer DT_MODE           = 0,
+    parameter integer DT_NPULSE         = 4,
+    parameter integer DT_BURSTS_PER_SET = 1024,
+    parameter integer DT_GAP            = 2000,   // clk200 cycles of idle line between bursts
+    parameter integer DT_CAPWAIT        = 200     // clk200 cycles from FIRE to draining the FIFOs
 )(
     input  wire        clk100,        // F14
     input  wire        rst,           // J2  btn0
@@ -138,6 +154,9 @@ module tdc_dual_board #(
     wire                                            done_a, done_b, clk200;
     wire                                            rst_sync_w;
     wire                                            rearm;
+    wire                                            ch_ready_a, ch_valid_a, ch_ready_b, ch_valid_b;
+    wire [FINE_BITS-1:0]                            ch_fine_a, ch_fine_b;
+    wire [COARSE_BITS-1:0]                          ch_coarse_a, ch_coarse_b;
 
     // -------------------------------------------------------------------------
     // Source-select switches -> clk200 (2-FF). Only used when EVENT_SRC = 4;
@@ -154,6 +173,20 @@ module tdc_dual_board #(
     wire       use_cal    = (EVENT_SRC == 4) && (src_sel == SRC_DPS);
     wire       dps_active = (EVENT_SRC == 2) || use_cal;
     wire [5:0] cfg_now    = {ENC3, DS1, src_sel};
+    // Step 4: dead-time generator selected (sw_src = 00 in a DT_MODE build)
+    wire       dt_active  = (DT_MODE != 0) && (EVENT_SRC == 4) && (src_sel == SRC_EXT);
+
+    // -------------------------------------------------------------------------
+    // Step 4 dead-time generator (DT_MODE builds only)
+    // -------------------------------------------------------------------------
+    wire       dt_hit, dt_burst_tgl, dt_txd;
+    wire [3:0] dt_sel;
+    generate if (DT_MODE != 0) begin : g_dtgen
+        dt_pulse_gen #(.NPULSE(DT_NPULSE)) dt_gen (
+            .enable (~rst & dt_active), .sel (dt_sel), .burst_tgl (dt_burst_tgl), .hit (dt_hit));
+    end else begin : g_nodtgen
+        assign dt_hit = 1'b0;
+    end endgenerate
 
     // -------------------------------------------------------------------------
     // Event source select
@@ -185,10 +218,13 @@ module tdc_dual_board #(
             .enable (~rst & (src_sel == SRC_RO7)),  .event_out (ro7_ev));
         ring_osc_event #(.STAGES(11), .DIV_BITS(RO_DIV_BITS)) ro11_inst (
             .enable (~rst & (src_sel == SRC_RO11)), .event_out (ro11_ev));
+        // DT_MODE: sw_src = 00 is the dead-time generator (both chains), not the pins
+        wire ext_a = (DT_MODE != 0) ? dt_hit : ev_a_ext;
+        wire ext_b = (DT_MODE != 0) ? dt_hit : ev_b_ext;
         assign event_a_src = (src_sel == SRC_RO7)  ? ro7_ev  :
-                             (src_sel == SRC_RO11) ? ro11_ev : ev_a_ext;
+                             (src_sel == SRC_RO11) ? ro11_ev : ext_a;
         assign event_b_src = (src_sel == SRC_RO7)  ? ro7_ev  :
-                             (src_sel == SRC_RO11) ? ro11_ev : ev_b_ext;
+                             (src_sel == SRC_RO11) ? ro11_ev : ext_b;
     end
     endgenerate
 
@@ -199,7 +235,8 @@ module tdc_dual_board #(
         .NUM_CARRY4(88), .TDL_WIDTH(352), .FINE_BITS(FINE_BITS),
         .COARSE_BITS(COARSE_BITS), .CAPTURE_LAG(4), .FINE_LATENCY(12),
         .CAL_EVENT(CAL_EVENT_MODE), .EVENT_MUX(EVENT_MUX_MODE),
-        .TAP_SRC(TAP_SRC), .SYNC_TAP(SYNC_TAP), .DUAL_SNAP(DUAL_SNAP), .PHASE_BITS(PHASE_BITS)
+        .TAP_SRC(TAP_SRC), .SYNC_TAP(SYNC_TAP), .DUAL_SNAP(DUAL_SNAP), .PHASE_BITS(PHASE_BITS),
+        .LOOP_MODE(LOOP_MODE), .COARSE_MODE(COARSE_MODE), .SELF_REARM(DT_MODE)
     ) core (
         .clk100       (clk100),
         .rst          (rst),
@@ -207,6 +244,7 @@ module tdc_dual_board #(
         .event_b      (event_b_src),
         .use_cal      (use_cal),
         .clear_status (rearm),
+        .self_rearm   (dt_active),
         .d_coarse     (d_coarse),
         .fine_a       (fine_a),
         .fine_b       (fine_b),
@@ -227,7 +265,9 @@ module tdc_dual_board #(
         .ps_phase_idx (ps_phase_idx),
         .ps_busy      (ps_busy),
         .ps_error     (ps_error),
-        .clk_cal      (clk_cal)
+        .clk_cal      (clk_cal),
+        .ch_ready_a   (ch_ready_a), .ch_fine_a (ch_fine_a), .ch_valid_a (ch_valid_a), .ch_coarse_a (ch_coarse_a),
+        .ch_ready_b   (ch_ready_b), .ch_fine_b (ch_fine_b), .ch_valid_b (ch_valid_b), .ch_coarse_b (ch_coarse_b)
     );
 
     // Synchronised reset from the core: asserts at once, releases on clk200.
@@ -308,7 +348,9 @@ module tdc_dual_board #(
             uart_send  <= 1'b0;
             frame_done <= 1'b0;
 
-            if (meas_ready) pending <= 1'b1;
+            // DT source: results go out as DT frames only; no normal frame is queued,
+            // so the first frame after switching back to RO7/RO11/DPS is a new one.
+            if (meas_ready && !dt_active) pending <= 1'b1;
 
             if (nleft == 4'd0) begin
                 if (pending && !uart_busy && !uart_send) begin
@@ -343,7 +385,28 @@ module tdc_dual_board #(
     end else begin : g_nodump
         assign dump_txd = 1'b1;
     end endgenerate
-    assign uart_txd = (DUMP != 0) ? dump_txd : uart_txd_norm;
+    // ---- Step 4: dead-time measurement (FIFOs + DT frames), DT_MODE builds only
+    generate if (DT_MODE != 0) begin : g_dtm
+        dt_measure #(.CLKS_PER_BIT(CLKS_PER_BIT), .FINE_BITS(FINE_BITS), .COARSE_BITS(COARSE_BITS),
+                     .NPULSE(DT_NPULSE), .CAPWAIT(DT_CAPWAIT), .GAP(DT_GAP),
+                     .BURSTS_PER_SET(DT_BURSTS_PER_SET)) dt_meas (
+            .clk (clk200), .rst (rst200), .active (dt_active),
+            .ready_a (ch_ready_a), .fine_a (ch_fine_a), .valid_a (ch_valid_a), .coarse_a (ch_coarse_a),
+            .ready_b (ch_ready_b), .fine_b (ch_fine_b), .valid_b (ch_valid_b), .coarse_b (ch_coarse_b),
+            .burst_tgl (dt_burst_tgl), .sel (dt_sel), .txd (dt_txd));
+    end else begin : g_nodtm
+        assign dt_txd = 1'b1; assign dt_burst_tgl = 1'b0; assign dt_sel = 4'd0;
+    end endgenerate
+
+    assign uart_txd = dt_active   ? dt_txd   :
+                      (DUMP != 0) ? dump_txd : uart_txd_norm;
+
+    generate if (DT_MODE != 0 && (EVENT_SRC != 4 || LOOP_MODE != 2 || COARSE_MODE != 1 || DUMP != 0)) begin : g_bad_dt
+        // the channels re-arm themselves only safely with the loop always closed
+        // (tb_deadtime_channel: LOOP_MODE 0 + self re-arm gives WRONG codes) and with
+        // the coarse read at ready (the held coarse is overwritten by the next capture)
+        TDC_DUAL_BOARD_DT_MODE_NEEDS_SRC4_LOOP2_COARSE1_DUMP0 u_err ();
+    end endgenerate
 
     // -------------------------------------------------------------------------
     // AUTONOMOUS DPS SWEEP  (triangle 0 -> SWEEP_STEPS-1 -> 0 ...)
@@ -457,7 +520,9 @@ module tdc_dual_board #(
         end
     end
 
-    assign rearm = btn_clear | (rearm_cnt != 3'd0);
+    // DT source: the channels re-arm themselves; a board re-arm (after a normal
+    // frame) would clear seen_low at a random moment and fake a dead-time miss.
+    assign rearm = btn_clear | ((rearm_cnt != 3'd0) && !dt_active);
 
     // -------------------------------------------------------------------------
     // Status LEDs

@@ -25,11 +25,19 @@
 // lines (*cap_ctrl_inst/stop_sync_reg*, *cap_ctrl_inst/clr_sync_reg*) still
 // match; stop_sync is the third flop of the hit path.
 // =============================================================================
+//
+// SELF RE-ARM (Step 4, dead time). With self_rearm = 1 a capture only clears
+// seen_low and pulses done for one clock; `armed` stays 1, so the channel takes
+// the next hit as soon as the line has been sampled LOW again (one sampled low,
+// then the first sampled high). No clear_status round trip. The rule "first
+// high sample after a low sample" is unchanged, so a long hit is still captured
+// once. With self_rearm = 0 the behaviour is bit-identical to before.
 module cap_fold2 (
     input  wire clk,
     input  wire rst,
     input  wire hit_in,        // combinational from pipe0 (already 2 flops deep)
     input  wire clear_status,  // re-arm, asynchronous
+    input  wire self_rearm,    // 1 = re-arm on the next sampled low (static during a run)
     output wire capture,       // one-clock pulse
     output reg  done
 );
@@ -53,9 +61,11 @@ module cap_fold2 (
             if (clear_synced) begin
                 armed <= 1'b1; seen_low <= 1'b0; done <= 1'b0;
             end else if (capture) begin
-                armed <= 1'b0; seen_low <= 1'b0; done <= 1'b1;
-            end else if (armed && !stop_sync) begin
-                seen_low <= 1'b1;
+                if (!self_rearm) armed <= 1'b0;
+                seen_low <= 1'b0; done <= 1'b1;
+            end else begin
+                if (self_rearm)            done     <= 1'b0;   // one-clock pulse
+                if (armed && !stop_sync)   seen_low <= 1'b1;
             end
         end
     end

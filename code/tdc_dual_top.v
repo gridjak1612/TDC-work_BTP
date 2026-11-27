@@ -55,7 +55,11 @@ module tdc_dual_top #(
     parameter integer TAP_SRC        = 0,    // 1 = XORCY probe build
     parameter integer SYNC_TAP       = 30,   // 0 = old raw-event sync
     parameter integer DUAL_SNAP      = 1,    // step 4 dead-zone fix
-    parameter integer RAW_W          = 176   // raw snapshot width (FOLD rev 2: 32+136+7)
+    parameter integer RAW_W          = 176,  // raw snapshot width (FOLD rev 2: 32+136+7)
+    // Step 4 (dead time), passed to both folded channels; defaults = before Step 4
+    parameter integer LOOP_MODE      = 0,
+    parameter integer COARSE_MODE    = 0,
+    parameter integer SELF_REARM     = 0
 )(
     input  wire                   clk100,
     input  wire                   rst,
@@ -64,6 +68,7 @@ module tdc_dual_top #(
     input  wire                   event_b,       // STOP  (async)
     input  wire                   use_cal,       // EVENT_MUX builds: 1 = both chains from clk_cal
     input  wire                   clear_status,  // re-arm both channels
+    input  wire                   self_rearm,    // SELF_REARM builds: channels re-arm themselves (static)
     input  wire                   ps_step_btn,   // async, calibration builds only
     input  wire                   ps_dir_btn,    // async, calibration builds only
     input  wire                   ps_step_req,   // SYNC 1-cycle, from sweep FSM
@@ -86,7 +91,16 @@ module tdc_dual_top #(
     output wire                   clk200,
     output wire                   mmcm_locked,
     output wire                   rst_sync,      // synchronised reset, clk200 domain
-    output wire [RAW_W-1:0]       raw_a          // channel A captured snapshot (DUMP builds)
+    output wire [RAW_W-1:0]       raw_a,         // channel A captured snapshot (DUMP builds)
+    // per-channel results before pairing (Step 4 DT measurement); unused -> trimmed
+    output wire                   ch_ready_a,
+    output wire [FINE_BITS-1:0]   ch_fine_a,
+    output wire                   ch_valid_a,
+    output wire [COARSE_BITS-1:0] ch_coarse_a,
+    output wire                   ch_ready_b,
+    output wire [FINE_BITS-1:0]   ch_fine_b,
+    output wire                   ch_valid_b,
+    output wire [COARSE_BITS-1:0] ch_coarse_b
 );
 
     wire clk200_i, clk_cal_i, mmcm_locked_i;
@@ -226,7 +240,8 @@ module tdc_dual_top #(
     tdc_channel_fold #(
         .NUM_CARRY4(NUM_CARRY4), .TDL_WIDTH(TDL_WIDTH), .FINE_BITS(FINE_BITS),
         .COARSE_BITS(COARSE_BITS), .CAPTURE_LAG(CAPTURE_LAG), .SYNC_TAP(SYNC_TAP), .DUAL_SNAP(DUAL_SNAP),
-        .FINE_LATENCY(FINE_LATENCY)
+        .FINE_LATENCY(FINE_LATENCY),
+        .LOOP_MODE(LOOP_MODE), .COARSE_MODE(COARSE_MODE), .SELF_REARM(SELF_REARM)
     ) chan_a (
 `else
     tdc_channel #(
@@ -238,6 +253,9 @@ module tdc_dual_top #(
         .clk          (clk200_i),
         .rst          (rst_i),
         .clear_status (clear_status),
+`ifdef FOLD
+        .self_rearm   (self_rearm),
+`endif
         .coarse_count (coarse_count),
         .coarse_out   (coarse_a_w),
         .fine_out     (fine_a_w),
@@ -259,7 +277,8 @@ module tdc_dual_top #(
     tdc_channel_fold #(
         .NUM_CARRY4(NUM_CARRY4), .TDL_WIDTH(TDL_WIDTH), .FINE_BITS(FINE_BITS),
         .COARSE_BITS(COARSE_BITS), .CAPTURE_LAG(CAPTURE_LAG), .SYNC_TAP(SYNC_TAP), .DUAL_SNAP(DUAL_SNAP),
-        .FINE_LATENCY(FINE_LATENCY)
+        .FINE_LATENCY(FINE_LATENCY),
+        .LOOP_MODE(LOOP_MODE), .COARSE_MODE(COARSE_MODE), .SELF_REARM(SELF_REARM)
     ) chan_b (
 `else
     tdc_channel #(
@@ -271,6 +290,9 @@ module tdc_dual_top #(
         .clk          (clk200_i),
         .rst          (rst_i),
         .clear_status (clear_status),
+`ifdef FOLD
+        .self_rearm   (self_rearm),
+`endif
         .coarse_count (coarse_count),
         .coarse_out   (coarse_b_w),
         .fine_out     (fine_b_w),
@@ -280,6 +302,10 @@ module tdc_dual_top #(
         .done         (done_b),
         .raw_out      ()
     );
+
+    // per-channel results, unpaired (Step 4 DT measurement)
+    assign ch_ready_a = ready_a_w;  assign ch_fine_a = fine_a_w;  assign ch_valid_a = valid_a_w;  assign ch_coarse_a = coarse_a_w;
+    assign ch_ready_b = ready_b_w;  assign ch_fine_b = fine_b_w;  assign ch_valid_b = valid_b_w;  assign ch_coarse_b = coarse_b_w;
 
     // -------------------------------------------------------------------------
     // Pair them and subtract the coarse fields.

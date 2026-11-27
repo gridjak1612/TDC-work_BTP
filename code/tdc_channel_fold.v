@@ -39,6 +39,25 @@ module tdc_channel_fold #(
     parameter integer C_TAP        = 44,   // node C, B < C < D
     parameter integer Z_M          = 8,    // FOLD_Z: fold_decode_z sub-segments (8; M = 4 fails timing in stage 1)
     parameter integer Z_ARCH       = 3,    // FOLD_Z: fold_decode_z structure (3 = v5, latency 5; 1 = v3, latency 4)
+    // ---- Step 4 (dead time); all defaults = the netlist before Step 4 ----
+    // LOOP_MODE   0: loop opened at capture (done), closed again once the event is
+    //                seen low through hs0/hs1 (tap SYNC_TAP).
+    //             2: loop always closed (TWO_EDGE only). The follow-type return
+    //                (u_ret INIT 4'b1011) has one static state with the hit low and
+    //                none with it high, so nothing oscillates while idle; a hit that
+    //                stays high keeps one pulse lapping until it falls, and when it
+    //                falls the pulses die at C within a lap (fold_tdl level table).
+    //                Removes the loop gate from the dead time, and hs0/hs1.
+    // COARSE_MODE 0: coarse held at capture (coarse_cap2; overwritten by the next
+    //                capture, so wrong if two captures are < DEC_LAT clocks apart).
+    //             1: coarse_out = the free-running count itself, read by the user at
+    //                `ready`. ready - sample edge is the same constant for every hit
+    //                and both channels, so d_coarse is unchanged; absolute coarse is
+    //                offset by that constant. No s1..s3 / held flops (-4 x COARSE_BITS FF).
+    // SELF_REARM  0: self_rearm port ignored (tied 0). 1: port enables cap_fold2 self re-arm.
+    parameter integer LOOP_MODE    = 0,
+    parameter integer COARSE_MODE  = 0,
+    parameter integer SELF_REARM   = 0,
 `ifdef CAP2
     parameter integer CAP_MODE     = 2     // CAP2: two-stage capture decided from the sampled taps
 `else
@@ -49,6 +68,7 @@ module tdc_channel_fold #(
     input  wire                    rst,
     input  wire                    event_in,
     input  wire                    clear_status,
+    input  wire                    self_rearm,      // SELF_REARM = 1 builds only (static)
     input  wire [COARSE_BITS-1:0]  coarse_count,
     output wire [COARSE_BITS-1:0]  coarse_out,
     output wire [FINE_BITS-1:0]    fine_out,
@@ -88,6 +108,7 @@ module tdc_channel_fold #(
                        (stream[HIT_TAP-1] & stream[HIT_TAP+1]);
         cap_fold2 cap_ctrl_inst (
             .clk(clk), .rst(rst), .hit_in(hit_now), .clear_status(clear_status),
+            .self_rearm((SELF_REARM != 0) ? self_rearm : 1'b0),
             .capture(capture_enable), .done(done));
     end else begin : g_cap0
         capture_controller cap_ctrl_inst (
@@ -95,19 +116,25 @@ module tdc_channel_fold #(
             .clear_status(clear_status), .capture_enable(capture_enable), .done(done));
     end endgenerate
 
-    // Event level, synchronised, for the loop gate only.
-    (* ASYNC_REG = "TRUE" *) reg hs0 = 1'b0;
-    (* ASYNC_REG = "TRUE" *) reg hs1 = 1'b0;
-    always @(posedge clk) begin hs0 <= sync_src; hs1 <= hs0; end
+    generate if (LOOP_MODE == 2) begin : g_loop2
+        // Loop always closed (see LOOP_MODE). The flop stays so fold.xdc's
+        // false path from loop_en_reg still finds its cell.
+        always @(posedge clk) loop_en <= ~rst;
+    end else begin : g_loop0
+        // Event level, synchronised, for the loop gate only.
+        (* ASYNC_REG = "TRUE" *) reg hs0 = 1'b0;
+        (* ASYNC_REG = "TRUE" *) reg hs1 = 1'b0;
+        always @(posedge clk) begin hs0 <= sync_src; hs1 <= hs0; end
 
-    // Close the loop once the channel is armed and the line has been seen
-    // low; open it as soon as a capture is taken (done). While it is open the
-    // fold is a plain chain and cannot oscillate.
-    always @(posedge clk) begin
-        if (rst)        loop_en <= 1'b0;
-        else if (done)  loop_en <= 1'b0;
-        else if (!hs1)  loop_en <= 1'b1;
-    end
+        // Close the loop once the channel is armed and the line has been seen
+        // low; open it as soon as a capture is taken (done). While it is open the
+        // fold is a plain chain and cannot oscillate.
+        always @(posedge clk) begin
+            if (rst)        loop_en <= 1'b0;
+            else if (done)  loop_en <= 1'b0;
+            else if (!hs1)  loop_en <= 1'b1;
+        end
+    end endgenerate
 
     // ---------------------------------------------------------------- sampling
     wire [SW-1:0] sampled_in;
@@ -129,7 +156,10 @@ module tdc_channel_fold #(
         .clk(clk), .rst(rst), .capture_enable(capture_enable), .use_prev(use_prev),
         .din(sampled_in), .captured(sampled), .prev_hit(prev_hit), .stream(stream));
 
-    generate if (CAP_MODE == 2) begin : g_cc2
+    generate if (CAP_MODE == 2 && COARSE_MODE == 1) begin : g_cc2r
+        // coarse read at `ready` (see COARSE_MODE)
+        assign coarse_out = coarse_count;
+    end else if (CAP_MODE == 2) begin : g_cc2
         coarse_cap2 #(.WIDTH(COARSE_BITS)) coarse_snap_inst (
             .clk(clk), .rst(rst), .capture(capture_enable), .din(coarse_count), .held(coarse_out));
     end else begin : g_cc0
@@ -181,7 +211,10 @@ module tdc_channel_fold #(
     generate if (SYNC_TAP >= LAUNCH_W || HIT_TAP >= LAUNCH_W ||
                  (LAUNCH_W + FOLD_W + CNT_STEP*(NCNT-1)) >= TDL_WIDTH ||
                  FINE_LATENCY < 11 ||
-                 (CAP_MODE == 2 && (TWO_EDGE == 0 || HIT_TAP < 1 || HIT_TAP + 1 >= LAUNCH_W))) begin : g_bad
+                 (CAP_MODE == 2 && (TWO_EDGE == 0 || HIT_TAP < 1 || HIT_TAP + 1 >= LAUNCH_W)) ||
+                 (LOOP_MODE != 0 && (LOOP_MODE != 2 || TWO_EDGE == 0)) ||
+                 (COARSE_MODE != 0 && CAP_MODE != 2) ||
+                 (SELF_REARM != 0 && (CAP_MODE != 2 || COARSE_MODE != 1))) begin : g_bad
         TDC_CHANNEL_FOLD_BAD_PARAMS u_err ();
     end endgenerate
 endmodule

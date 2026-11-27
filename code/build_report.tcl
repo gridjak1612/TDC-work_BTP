@@ -61,6 +61,26 @@ if {![regexp {(^|\s)DUMP=(\d+)} $br_gen -> - br_dump]} {
 } elseif {$br_dump != $br_want_dump} {
     lappend br_fail "generic DUMP=$br_dump but tag '$tag' wants DUMP=$br_want_dump"
 }
+# Step 4 keys (absent = 0 = the netlist before Step 4)
+foreach k {LOOP_MODE COARSE_MODE DT_MODE} {
+    set br_$k 0
+    regexp "(^|\\s)$k=(\\d+)" $br_gen -> - br_$k
+}
+br_say "step 4: LOOP_MODE $br_LOOP_MODE  COARSE_MODE $br_COARSE_MODE  DT_MODE $br_DT_MODE"
+set br_want_dt [string match *_dt* $tag]
+if {$br_want_dt != ($br_DT_MODE == 1)} {
+    lappend br_fail "generic DT_MODE=$br_DT_MODE but tag '$tag' [expr {$br_want_dt ? {wants DT_MODE=1} : {wants DT_MODE=0 (DT builds use a tag with _dt)}}]"
+}
+if {$br_DT_MODE == 1 && ($br_LOOP_MODE != 2 || $br_COARSE_MODE != 1)} {
+    lappend br_fail "DT_MODE=1 needs LOOP_MODE=2 and COARSE_MODE=1 (got $br_LOOP_MODE / $br_COARSE_MODE)"
+}
+if {$br_DT_MODE == 1} {
+    set br_dtx 0
+    foreach f [get_files -quiet -of_objects [get_filesets constrs_1]] {
+        if {[file tail $f] eq "dt_ro.xdc" && [get_property IS_ENABLED $f]} { set br_dtx 1 }
+    }
+    if {!$br_dtx} { lappend br_fail "DT_MODE=1 but dt_ro.xdc is not an enabled constraint file" }
+}
 if {![string match "*write_bitstream Complete*" $br_status]} {
     lappend br_fail "impl_1 is not complete through write_bitstream ($br_status)"
 }

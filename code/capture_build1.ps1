@@ -25,6 +25,7 @@ param(
     [int]$CfgRo7 = 41,
     [int]$CfgDps = 43,
     [string]$BitDir = "D:\vivado_work\bitstreams",
+    [string]$Label = "",
     [switch]$Overwrite
 )
 $ErrorActionPreference = "Stop"
@@ -103,7 +104,7 @@ Say "calib_report output -> $calib"
 $wns = "?"
 $wl = Select-String -Path $summary -Pattern "^WNS (\S+) ns" | Select-Object -First 1
 if ($wl) { $wns = $wl.Matches[0].Groups[1].Value }
-$f = Run-Py @("fom_calc.py", "--util", $util, "--calib", $calib, "--label", "$Build v5 + pulse_fix_v2", "--wns", $wns) "fom_calc"
+$f = Run-Py @("fom_calc.py", "--util", $util, "--calib", $calib, "--label", $(if ($Label) { $Label } else { "$Build $Tag" }), "--wns", $wns) "fom_calc"
 Set-Content -Path $fom -Value $f -Encoding ASCII
 Say "FoM -> $fom"
 Say "=== capture_build1 done. Send: $summary, $calib, $fom (and $log)."
