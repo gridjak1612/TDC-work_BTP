@@ -59,7 +59,8 @@ module tdc_dual_top #(
     // Step 4 (dead time), passed to both folded channels; defaults = before Step 4
     parameter integer LOOP_MODE      = 0,
     parameter integer COARSE_MODE    = 0,
-    parameter integer SELF_REARM     = 0
+    parameter integer SELF_REARM     = 0,
+    parameter integer ETOP_FIX       = 0     // top-of-fold bubble fix (FOLD + CAP2 only)
 )(
     input  wire                   clk100,
     input  wire                   rst,
@@ -241,7 +242,8 @@ module tdc_dual_top #(
         .NUM_CARRY4(NUM_CARRY4), .TDL_WIDTH(TDL_WIDTH), .FINE_BITS(FINE_BITS),
         .COARSE_BITS(COARSE_BITS), .CAPTURE_LAG(CAPTURE_LAG), .SYNC_TAP(SYNC_TAP), .DUAL_SNAP(DUAL_SNAP),
         .FINE_LATENCY(FINE_LATENCY),
-        .LOOP_MODE(LOOP_MODE), .COARSE_MODE(COARSE_MODE), .SELF_REARM(SELF_REARM)
+        .LOOP_MODE(LOOP_MODE), .COARSE_MODE(COARSE_MODE), .SELF_REARM(SELF_REARM),
+        .ETOP_FIX(ETOP_FIX)
     ) chan_a (
 `else
     tdc_channel #(
@@ -278,7 +280,8 @@ module tdc_dual_top #(
         .NUM_CARRY4(NUM_CARRY4), .TDL_WIDTH(TDL_WIDTH), .FINE_BITS(FINE_BITS),
         .COARSE_BITS(COARSE_BITS), .CAPTURE_LAG(CAPTURE_LAG), .SYNC_TAP(SYNC_TAP), .DUAL_SNAP(DUAL_SNAP),
         .FINE_LATENCY(FINE_LATENCY),
-        .LOOP_MODE(LOOP_MODE), .COARSE_MODE(COARSE_MODE), .SELF_REARM(SELF_REARM)
+        .LOOP_MODE(LOOP_MODE), .COARSE_MODE(COARSE_MODE), .SELF_REARM(SELF_REARM),
+        .ETOP_FIX(ETOP_FIX)
     ) chan_b (
 `else
     tdc_channel #(

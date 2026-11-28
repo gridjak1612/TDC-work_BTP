@@ -56,6 +56,21 @@ def decode_z(bits, m=M):
     return min(lc + s + FOLD_W * x, FMAX), 1
 
 
+def etop_fix(bits, e=LAUNCH_W + FOLD_W):
+    """Top-of-fold bubble fix, bit-exact mirror of snapshot_fold ETOP_FIX = 1: if cnt0
+    (bit e) reads 1 and the 1..3 fold bits just below it read 0 with a 1 below them,
+    those bits become 1. Idempotent. Used by fold_model_ze (ETOP_FIX builds)."""
+    b = list(bits)
+    if b[e] == 1:
+        z = 0
+        while z < 4 and b[e - 1 - z] == 0:
+            z += 1
+        if 1 <= z <= 3:                       # z <= 3 means bit e-1-z is a 1
+            for i in range(z):
+                b[e - 1 - i] = 1
+    return b
+
+
 def to_hex(bits):
     return fm.to_hex(bits)
 

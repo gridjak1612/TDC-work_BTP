@@ -94,7 +94,9 @@ module tdc_dual_board #(
     parameter integer DT_NPULSE         = 4,
     parameter integer DT_BURSTS_PER_SET = 1024,
     parameter integer DT_GAP            = 2000,   // clk200 cycles of idle line between bursts
-    parameter integer DT_CAPWAIT        = 200     // clk200 cycles from FIRE to draining the FIFOs
+    parameter integer DT_CAPWAIT        = 200,    // clk200 cycles from FIRE to draining the FIFOs
+    // ETOP_FIX 1: top-of-fold bubble fix in both folded channels (snapshot_fold.v)
+    parameter integer ETOP_FIX          = 0
 )(
     input  wire        clk100,        // F14
     input  wire        rst,           // J2  btn0
@@ -236,7 +238,8 @@ module tdc_dual_board #(
         .COARSE_BITS(COARSE_BITS), .CAPTURE_LAG(4), .FINE_LATENCY(12),
         .CAL_EVENT(CAL_EVENT_MODE), .EVENT_MUX(EVENT_MUX_MODE),
         .TAP_SRC(TAP_SRC), .SYNC_TAP(SYNC_TAP), .DUAL_SNAP(DUAL_SNAP), .PHASE_BITS(PHASE_BITS),
-        .LOOP_MODE(LOOP_MODE), .COARSE_MODE(COARSE_MODE), .SELF_REARM(DT_MODE)
+        .LOOP_MODE(LOOP_MODE), .COARSE_MODE(COARSE_MODE), .SELF_REARM(DT_MODE),
+        .ETOP_FIX(ETOP_FIX)
     ) core (
         .clk100       (clk100),
         .rst          (rst),

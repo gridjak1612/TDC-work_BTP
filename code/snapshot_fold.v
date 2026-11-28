@@ -31,7 +31,17 @@ module snapshot_fold #(
     parameter integer DEPTH   = 4,
     parameter integer HIT_BIT = 8,
     parameter integer SRL     = 0,
-    parameter integer SHORT   = 0     // 1 = CAP2 two-stage capture (see below)
+    parameter integer SHORT   = 0,    // 1 = CAP2 two-stage capture (see below)
+    // ETOP_FIX = 1 (SHORT only): top-of-fold bubble fix between tap_reg and pipe0.
+    //   ETOP_BIT = index of the first counting tap (cnt0 = node E) in the vector.
+    //   If cnt0 reads 1 and the 1..3 fold bits just below it read 0 with a 1 below
+    //   them, those bits are set to 1. A real pulse is >= 22 taps wide (measured
+    //   >= 27), so a zero run that short under a 1 at E is never a pulse edge pair;
+    //   on hardware it is a runt the sum decoder sees in only 1-3 of its 8
+    //   sub-segments (+32 / +64 codes: the 0.3-0.7 % outliers of the LOOP_MODE 2
+    //   builds). Idempotent, so a dump of pipe1 decodes the same in the model.
+    parameter integer ETOP_FIX = 0,
+    parameter integer ETOP_BIT = 168
 )(
     input  wire             clk,
     input  wire             rst,
@@ -56,8 +66,22 @@ module snapshot_fold #(
         (* SHREG_EXTRACT = "NO" *)
         reg [WIDTH-1:0] pipe0;
         reg [WIDTH-1:0] pipe1;
+        wire [WIDTH-1:0] tap_fix;
+        if (ETOP_FIX != 0) begin : g_etop
+            wire c0 = tap_reg[ETOP_BIT];
+            wire t1 = tap_reg[ETOP_BIT-1];
+            wire t2 = tap_reg[ETOP_BIT-2];
+            wire t3 = tap_reg[ETOP_BIT-3];
+            wire t4 = tap_reg[ETOP_BIT-4];
+            wire n1 = t1 | (c0 & (t2 | t3 | t4));
+            wire n2 = t2 | (c0 & ~t1 & (t3 | t4));
+            wire n3 = t3 | (c0 & ~t1 & ~t2 & t4);
+            assign tap_fix = {tap_reg[WIDTH-1:ETOP_BIT], n1, n2, n3, tap_reg[ETOP_BIT-4:0]};
+        end else begin : g_noetop
+            assign tap_fix = tap_reg;
+        end
         always @(posedge clk) begin
-            pipe0 <= tap_reg;
+            pipe0 <= tap_fix;
             pipe1 <= pipe0;
         end
         always @(posedge clk) begin

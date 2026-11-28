@@ -58,6 +58,8 @@ module tdc_channel_fold #(
     parameter integer LOOP_MODE    = 0,
     parameter integer COARSE_MODE  = 0,
     parameter integer SELF_REARM   = 0,
+    // ETOP_FIX    1: top-of-fold bubble fix in snapshot_fold (CAP_MODE 2 only); 0 = as before.
+    parameter integer ETOP_FIX     = 0,
 `ifdef CAP2
     parameter integer CAP_MODE     = 2     // CAP2: two-stage capture decided from the sampled taps
 `else
@@ -152,7 +154,8 @@ module tdc_channel_fold #(
 
     // tap_snap_inst stays outside any generate block: tdl_loc_fold.xdc locks
     // chan_x/tap_snap_inst/tap_reg_reg[*] by full name.
-    snapshot_fold #(.WIDTH(SW), .DEPTH(CAPTURE_LAG), .HIT_BIT(HIT_TAP), .SHORT(CAP_MODE == 2)) tap_snap_inst (
+    snapshot_fold #(.WIDTH(SW), .DEPTH(CAPTURE_LAG), .HIT_BIT(HIT_TAP), .SHORT(CAP_MODE == 2),
+                    .ETOP_FIX(ETOP_FIX), .ETOP_BIT(LAUNCH_W + FOLD_W)) tap_snap_inst (
         .clk(clk), .rst(rst), .capture_enable(capture_enable), .use_prev(use_prev),
         .din(sampled_in), .captured(sampled), .prev_hit(prev_hit), .stream(stream));
 
@@ -214,7 +217,8 @@ module tdc_channel_fold #(
                  (CAP_MODE == 2 && (TWO_EDGE == 0 || HIT_TAP < 1 || HIT_TAP + 1 >= LAUNCH_W)) ||
                  (LOOP_MODE != 0 && (LOOP_MODE != 2 || TWO_EDGE == 0)) ||
                  (COARSE_MODE != 0 && CAP_MODE != 2) ||
-                 (SELF_REARM != 0 && (CAP_MODE != 2 || COARSE_MODE != 1))) begin : g_bad
+                 (SELF_REARM != 0 && (CAP_MODE != 2 || COARSE_MODE != 1)) ||
+                 (ETOP_FIX != 0 && (CAP_MODE != 2 || NCNT < 1))) begin : g_bad
         TDC_CHANNEL_FOLD_BAD_PARAMS u_err ();
     end endgenerate
 endmodule
