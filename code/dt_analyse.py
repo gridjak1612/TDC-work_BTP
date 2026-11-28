@@ -32,7 +32,27 @@ A setting whose FIRST captures already fail the same test is marked WIDTH: an
 isolated hit is lost or mis-measured, so the limit there is the minimum high
 width of the input pulse (one sampled high = one clk200 period), not recovery
 after the previous hit. With high ~ low ~ T/2 the two limits meet near 2 cycles;
-the report gives both. ASCII output only.
+the report gives both.
+
+STREAM ACCOUNTING (the bursts that are counted). The UART link sometimes breaks (bytes
+lost on the host side); dt_read then loses >= 3 frames in a row and re-locks. A burst cut
+by a break would count as missed hits, so only bursts complete IN THE STREAM are counted.
+A received burst instance is dropped when
+  edge      it is the first or the last instance of the file (cut by start / stop);
+  structure a channel's idx run has a hole, does not start at 0, or B comes before A
+            (idx counts the channel's captures, so a TDC miss only shortens the run);
+            the instance before it is dropped too ("structure-prev"): a break loses
+            >= 3 frames in a row, so it may have started in that instance's tail;
+  segment   (CSV with a seg column, dt_read.py >= this version) it is the last instance
+            before or the first after a stream segment boundary (a re-lock);
+  gap       it borders a jump in the 8-bit burst counter (whole bursts missing) at a
+            setting whose RAW capture is >= --gap-min % on both chains. Below that, a
+            missing burst id can be a real burst with no capture on either chain (both
+            chains missed every pulse), so its neighbours are kept.
+Every drop is listed with its reason; the raw (all-instance) capture is printed next to
+the counted one. Incomplete bursts that are NOT dropped are real misses and are counted.
+--no-stream-clean gives the old accounting (every received instance counted).
+ASCII output only.
 """
 import argparse, csv, math, sys
 from collections import defaultdict
@@ -59,6 +79,90 @@ def bursts_of(rows):
     if cur:
         out.append(cur)
     return out
+
+
+def stream_clean(insts, np_, gap_min, say):
+    """Mark burst instances that are incomplete because of the stream, not the TDC."""
+    n = len(insts)
+    # raw capture per setting (all received instances): decides where burst-id gaps are breaks
+    raw = defaultdict(lambda: [0, 0, 0])
+    for b in insts:
+        s = raw[b[0]["sel"]]
+        s[0] += 1
+        for r in b:
+            s[1 + r["ch"]] += 1
+    rawpct = {k: (100.0 * v[1] / (v[0] * np_), 100.0 * v[2] / (v[0] * np_)) for k, v in raw.items()}
+    hi = {k for k, (fa, fb) in rawpct.items() if min(fa, fb) >= gap_min}
+    reason = [None] * n
+
+    def mark(i, why):
+        if 0 <= i < n and reason[i] is None:
+            reason[i] = why
+
+    if n:
+        mark(0, "edge")
+        mark(n - 1, "edge")
+    for i, b in enumerate(insts):
+        fa = [r["idx"] for r in b if r["ch"] == 0]
+        fb = [r["idx"] for r in b if r["ch"] == 1]
+        chs = [r["ch"] for r in b]
+        if chs != sorted(chs) or fa != list(range(len(fa))) or fb != list(range(len(fb))):
+            mark(i, "structure")
+            mark(i - 1, "structure-prev")
+    has_seg = "seg" in insts[0][0] if n else False
+    nseg = 0
+    if has_seg:
+        for i in range(n):
+            # an instance may itself straddle a boundary (frames of two segments)
+            if insts[i][0]["seg"] != insts[i][-1]["seg"]:
+                mark(i, "segment")
+            if i and insts[i][0]["seg"] != insts[i - 1][-1]["seg"]:
+                nseg += 1
+                mark(i - 1, "segment")
+                mark(i, "segment")
+    gaps = []
+    for i in range(1, n):
+        d = (insts[i][0]["burst"] - insts[i - 1][0]["burst"]) % 256 - 1
+        if d > 0:
+            s0, s1 = insts[i - 1][0]["sel"], insts[i][0]["sel"]
+            brk = s0 in hi and s1 in hi
+            gaps.append((i, d, s0, s1, brk))
+            if brk:
+                mark(i - 1, "gap")
+                mark(i, "gap")
+
+    say(f"stream accounting: {n} received burst instances; settings with raw capture >= {gap_min:g} % "
+        f"on both chains (burst-id gaps there = stream breaks): sel {', '.join(str(k) for k in sorted(hi)) or 'none'}")
+    if has_seg:
+        say(f"  seg column present: {nseg} segment boundaries (re-locks) inside the file")
+    else:
+        say("  no seg column (dt_read.py before the seg version): breaks found from idx structure and burst-id gaps only")
+    brk = [g for g in gaps if g[4]]
+    say(f"  burst-id gaps: {len(gaps)} in all, {len(brk)} at high-capture settings (= whole bursts lost in the stream:"
+        f" {sum(g[1] for g in brk)} burst ids)")
+    for i, d, s0, s1, _ in brk:
+        say(f"    break before instance {i}: sel {s0} -> {s1}, {d} burst id(s) missing")
+    bysel = defaultdict(lambda: defaultdict(lambda: [0, 0, 0]))
+    for i, why in enumerate(reason):
+        if why:
+            b = insts[i]
+            c = bysel[b[0]["sel"]][why]
+            c[0] += 1
+            c[1] += np_ - sum(1 for r in b if r["ch"] == 0)
+            c[2] += np_ - sum(1 for r in b if r["ch"] == 1)
+    ndrop = sum(1 for x in reason if x)
+    say(f"  dropped {ndrop} instances (reason: count, hits missing in them A/B):")
+    for sel in sorted(bysel):
+        parts = [f"{w} {v[0]} ({v[1]}/{v[2]})" for w, v in sorted(bysel[sel].items())]
+        say(f"    sel {sel:2d}: " + ", ".join(parts))
+    say("  dropped instances in detail (sel >= 6 or structure/segment):")
+    for i, why in enumerate(reason):
+        if why and (insts[i][0]["sel"] >= 6 or why in ("structure", "structure-prev", "segment", "edge")):
+            b = insts[i]
+            fr = " ".join(f"{'AB'[r['ch']]}{r['idx']}" for r in b)
+            say(f"    instance {i:6d} burst {b[0]['burst']:3d} sel {b[0]['sel']:2d} [{why}]: {fr}")
+    return ([b for i, b in enumerate(insts) if not reason[i]], rawpct,
+            {insts[i][0]["sel"] for i in range(n) if reason[i]})
 
 
 def lut_for(rows, ch, tclk_ps, min_sel=0):
@@ -107,6 +211,11 @@ def main():
     ap.add_argument("--lut-sel", type=int, default=8,
                     help="build the code-density LUT from settings sel >= this only (default 8 = longest half);"
                          " short settings lose hits phase-dependently and bias the LUT")
+    ap.add_argument("--gap-min", type=float, default=99.0,
+                    help="%%: a burst-id gap counts as a stream break only at settings whose raw capture is >= this on"
+                         " both chains (default 99); below it a missing id can be a burst with no capture at all")
+    ap.add_argument("--no-stream-clean", action="store_true",
+                    help="old accounting: count every received burst instance, cut or not")
     ap.add_argument("--ref-n", type=int, default=4,
                     help="reference = first captures of this many longest-period settings (default 4)")
     a = ap.parse_args()
@@ -130,8 +239,15 @@ def main():
     novf = sum(1 for r in rows if r["ovf"])
     say(f"{len(rows)} records, npulse {np_}, invalid {nval0}, FIFO-overflow flags {novf}")
 
+    insts = bursts_of(rows)
+    rawpct = None
+    if a.no_stream_clean:
+        say("stream accounting: OFF (--no-stream-clean): every received burst instance is counted")
+    else:
+        insts, rawpct, dropped_sel = stream_clean(insts, np_, a.gap_min, say)
+
     per = defaultdict(lambda: dict(bursts=0, cap=[0, 0], ivals=[[], []], allint=[], first=[], later=[], dd=[]))
-    for b in bursts_of(rows):
+    for b in insts:
         sel = b[0]["sel"]
         s = per[sel]
         s["bursts"] += 1
@@ -237,6 +353,20 @@ def main():
         say(f" {sel:3d} | {q['T']:7.3f} | {per[sel]['bursts']:6d} | {q['fa']:8.3f}% | {q['fb']:8.3f}% | {q['off']:+7.1f} | "
             f"{q['sf'] / r2:6.2f} ({q['madf'] / r2:5.2f})   | {q['sl'] / r2:6.2f} ({q['madl'] / r2:5.2f})     | "
             f"{pf:6.3f} / {pl:<6.3f} | {q['sdd']:6.1f} | {verdict}")
+    near = [sel for sel in sorted(res) if min(res[sel]["fa"], res[sel]["fb"]) >= 99.0]
+    miss = [(sel, res[sel]["nexp"] - per[sel]["cap"][0], res[sel]["nexp"] - per[sel]["cap"][1]) for sel in near]
+    miss = [m for m in miss if m[1] or m[2]]
+    say("  hits missed in counted bursts (A/B) at settings >= 99 % captured: " +
+        (", ".join(f"sel {m[0]} {m[1]}/{m[2]}" for m in miss) if miss else "none") +
+        ("" if a.no_stream_clean else
+         "  (cut bursts removed using seg: these are real misses)" if "seg" in rows[0] else
+         "  (no seg column: real misses, or cuts this CSV cannot show, e.g. a whole idx run lost)"))
+    if rawpct:
+        rs = [k for k in sorted(rawpct) if k in dropped_sel]
+        say("  capture before the stream accounting (every received instance, cut ones included), A/B: " +
+            (", ".join(f"sel {k} {rawpct[k][0]:.3f}/{rawpct[k][1]:.3f}" for k in rs) or "no instance dropped"))
+        say("  (counted from the frames received; the table counts a hit only if its code is in the LUT,"
+            " so short settings can differ by a few hits)")
     say("  verdict: CLEAN = 100 % captured and later hits as good as the reference; WIDTH = even the first")
     say("  (isolated) hit of a burst fails -> pulse too narrow, not a recovery problem; '-' = recovery problem.")
 
@@ -276,8 +406,12 @@ def main():
         say(f"  pulse shape: ring oscillator, high ~ low ~ T/2 -> min high/low widths ~ {tdead / 2:.2f} ns each")
         wid = [sel for t, sel in order if not clean[sel] and not passes(res[sel]["nf"], res[sel]["of"], res[sel]["sf"])]
         if wid:
+            # the period rises with sel, so the longest WIDTH setting is the highest sel (its T may be nan)
+            wl = max(wid)
+            tw = tset[wl]
+            tws = f"T = {tw:.2f} ns -> high ~ {tw / 2:.2f} ns is too narrow" if not math.isnan(tw) else "T not measured"
             say(f"  WIDTH-limited settings (isolated hits fail too): sel {', '.join(str(x) for x in wid)}; "
-                f"longest of them T = {max(tset[x] for x in wid):.2f} ns -> high ~ {max(tset[x] for x in wid) / 2:.2f} ns is too narrow")
+                f"longest of them sel {wl}: {tws}")
     if a.out:
         open(a.out, "w").write("\n".join(lines) + "\n")
 

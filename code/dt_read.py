@@ -11,7 +11,11 @@ DT FRAME (8 bytes, 8N1, 2 Mbaud): 0xA8 | payload[47:0] MSB first (6 bytes) | CRC
 Sync: a frame is accepted after 3 good frames in a row (as read_tdc.py); a header or
 CRC failure drops one byte and re-hunts. Normal v4 frames (0xA7) are NOT parsed here
 -- if the counts stay at 0, check sw_src = 00 and that the board runs a DT_MODE build.
-Output CSV columns: ch, valid, fine, coarse, burst, idx, sel, ovf, npulse.
+Output CSV columns: ch, valid, fine, coarse, burst, idx, sel, ovf, npulse, seg.
+  seg = stream segment: 1 for the first lock, +1 at every re-lock after a lost frame.
+  Frames of one segment are contiguous on the wire; at every segment boundary at least
+  3 frames are missing (the broken one + the 2 frames used to re-lock). dt_analyse uses
+  it to drop the bursts cut by a break. (CSVs without seg still work there.)
 ASCII output only.
 """
 import argparse, csv, sys, time
@@ -28,9 +32,9 @@ def crc8(data):
     return c
 
 
-def unpack(f):
+def unpack(f, seg=0):
     p = int.from_bytes(f[1:7], "big")
-    return dict(ch=(p >> 47) & 1, valid=(p >> 46) & 1, fine=(p >> 35) & 0x7FF,
+    return dict(seg=seg, ch=(p >> 47) & 1, valid=(p >> 46) & 1, fine=(p >> 35) & 0x7FF,
                 coarse=(p >> 21) & 0x3FFF, burst=(p >> 13) & 0xFF, idx=(p >> 10) & 7,
                 sel=(p >> 6) & 0xF, ovf=(p >> 5) & 1, npulse=(p >> 1) & 0xF, marker=p & 1)
 
@@ -44,6 +48,7 @@ class Framer:
         self.streak = 0
         self.resyncs = 0
         self.crc_errors = 0
+        self.seg = 0           # stream segment, +1 at every lock
 
     def _lose(self):
         if self.locked:
@@ -68,16 +73,17 @@ class Framer:
                 continue
             del self.buf[:FRAME_LEN]
             if self.locked:
-                out.append(unpack(f))
+                out.append(unpack(f, self.seg))
             else:
                 self.streak += 1
                 if self.streak >= self.LOCK_FRAMES:
                     self.locked = True
-                    out.append(unpack(f))
+                    self.seg += 1
+                    out.append(unpack(f, self.seg))
         return out
 
 
-COLS = ["ch", "valid", "fine", "coarse", "burst", "idx", "sel", "ovf", "npulse"]
+COLS = ["ch", "valid", "fine", "coarse", "burst", "idx", "sel", "ovf", "npulse", "seg"]
 
 
 def main():
@@ -118,7 +124,8 @@ def main():
             except KeyboardInterrupt:
                 pass
             ser.close()
-    print(f"{n} DT records -> {a.out}   (resyncs {fr.resyncs}, CRC errors while locked {fr.crc_errors})")
+    print(f"{n} DT records -> {a.out}   (resyncs {fr.resyncs}, CRC errors while locked {fr.crc_errors}, "
+          f"stream segments {fr.seg})")
     print("records per period setting (sel): " + ", ".join(f"{k}: {v}" for k, v in sorted(sels.items())))
     if n == 0:
         print("NO DT RECORDS: is sw_src = 00 (T2 down, U1 down) and is this a DT_MODE bitstream?")
