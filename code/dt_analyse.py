@@ -20,12 +20,19 @@ Per period setting:
              for the FIRST capture of a burst (line idle before it) and for LATER
              captures (previous hit T earlier); outliers > 200 ps counted apart
   interval   std of (dA - dB) over consecutive pairs: interval jitter check
+Reference = FIRST captures of the --ref-n longest-period settings (idle line, widest
+pulse): its outlier fraction p_ref and sigma_ref are the baseline the build gives an
+isolated hit. It is NOT zero on every build, so the criterion is relative to it.
 A setting is CLEAN when both channels capture 100.00 % (>= 99.99 % if > 10 000
-hits), there are no outliers, and sigma(later) <= sigma(first) + 0.5 ps.
+hits), LATER captures have an outlier fraction <= p_ref + 3 binomial sd (+0.05 %),
+and sigma(later) <= sigma_ref + --sigma-tol.
 T_dead (measured) = the smallest T such that its setting and every setting with a
-longer T are CLEAN. With high ~ low ~ T/2 this is the pulse-pair spacing at which
-every hit is still measured; the simulation expects ~10.1-10.4 ns (5.1 ns high +
-5.0 ns low, two clk200 cycles). ASCII output only.
+longer T are CLEAN.
+A setting whose FIRST captures already fail the same test is marked WIDTH: an
+isolated hit is lost or mis-measured, so the limit there is the minimum high
+width of the input pulse (one sampled high = one clk200 period), not recovery
+after the previous hit. With high ~ low ~ T/2 the two limits meet near 2 cycles;
+the report gives both. ASCII output only.
 """
 import argparse, csv, math, sys
 from collections import defaultdict
@@ -54,10 +61,12 @@ def bursts_of(rows):
     return out
 
 
-def lut_for(rows, ch, tclk_ps):
+def lut_for(rows, ch, tclk_ps, min_sel=0):
+    # Code density needs hits uniform in phase. A setting that loses or mis-codes hits
+    # depending on their phase is NOT uniform, so only settings >= min_sel are used.
     cnt = defaultdict(int)
     for r in rows:
-        if r["ch"] == ch and r["valid"]:
+        if r["ch"] == ch and r["valid"] and r["sel"] >= min_sel:
             cnt[r["fine"]] += 1
     n = sum(cnt.values())
     lut, acc = {}, 0
@@ -79,13 +88,27 @@ def median(v):
     return s[len(s) // 2] if s else float("nan")
 
 
+def robust(v):
+    """median, MAD-sigma (1.4826 x MAD), and the values within 200 ps of the median."""
+    if len(v) < 2:
+        return float("nan"), float("nan"), []
+    m = median(v)
+    mad = median([abs(x - m) for x in v]) * 1.4826
+    return m, mad, [x for x in v if abs(x - m) <= 200.0]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("csv")
     ap.add_argument("--tclk", type=float, default=5.0, help="clock period, ns (clk200 = 5.0)")
     ap.add_argument("--out", help="also write the report here")
     ap.add_argument("--sigma-tol", type=float, default=0.5,
-                    help="ps: CLEAN needs sigma(later) <= sigma(first) + this (default 0.5)")
+                    help="ps: CLEAN needs sigma/ch(later) <= sigma/ch(reference) + this (default 0.5)")
+    ap.add_argument("--lut-sel", type=int, default=8,
+                    help="build the code-density LUT from settings sel >= this only (default 8 = longest half);"
+                         " short settings lose hits phase-dependently and bias the LUT")
+    ap.add_argument("--ref-n", type=int, default=4,
+                    help="reference = first captures of this many longest-period settings (default 4)")
     a = ap.parse_args()
     T = a.tclk * 1000.0
     lines = []
@@ -100,8 +123,9 @@ def main():
     np_ = max(r["npulse"] for r in rows)
     lut = {}
     for ch in (0, 1):
-        lut[ch], n = lut_for(rows, ch, T)
-        say(f"chain {'AB'[ch]}: {n} valid records, {len(lut[ch])} distinct codes (code-density LUT over {a.tclk:g} ns)")
+        lut[ch], n = lut_for(rows, ch, T, a.lut_sel)
+        say(f"chain {'AB'[ch]}: LUT from {n} valid records of sel >= {a.lut_sel}, {len(lut[ch])} distinct codes "
+            f"(code density over {a.tclk:g} ns)")
     nval0 = sum(1 for r in rows if not r["valid"])
     novf = sum(1 for r in rows if r["ovf"])
     say(f"{len(rows)} records, npulse {np_}, invalid {nval0}, FIFO-overflow flags {novf}")
@@ -148,9 +172,11 @@ def main():
                     s["dd"].append(pairs[k + 1][1] - pairs[k][1])
 
     say("")
-    say(" sel |  T (ns) | bursts | capture A | capture B | sigma/ch first | sigma/ch later | outl | interval std | clean")
-    clean = {}
-    tset = {}
+    say("  A-B differences are taken about their MEDIAN per setting (the fixed A-B launch offset of this source");
+    say("  is removed, as calib_report does). sigma/ch = rms/sqrt2 of pairs within 200 ps of the median; outl =")
+    say("  pairs further away; mad = 1.4826 x median abs deviation / sqrt2 (robust cross-check).")
+    r2 = math.sqrt(2)
+    res = {}
     for sel in sorted(per):
         s = per[sel]
         nexp = s["bursts"] * np_
@@ -160,22 +186,72 @@ def main():
         if not ia and s["allint"]:
             mn = min(s["allint"])
             Test = median([x for x in s["allint"] if x <= 1.5 * mn]) / 1000.0
-        tset[sel] = Test
         fa = 100.0 * s["cap"][0] / nexp if nexp else 0.0
         fb = 100.0 * s["cap"][1] / nexp if nexp else 0.0
-        mf, sf = stats([d for d in s["first"] if abs(d) <= 200])
-        ml, sl = stats([d for d in s["later"] if abs(d) <= 200])
-        of = sum(1 for d in s["first"] if abs(d) > 200)
-        ol = sum(1 for d in s["later"] if abs(d) > 200)
-        _, sdd = stats(s["dd"])
-        need = 99.99 if nexp > 10000 else 100.0
-        ok = (fa >= need - 1e-9 and fb >= need - 1e-9 and of + ol == 0
-              and not math.isnan(sl) and not math.isnan(sf) and sl / math.sqrt(2) <= sf / math.sqrt(2) + a.sigma_tol)
-        clean[sel] = ok
-        say(f" {sel:3d} | {Test:7.3f} | {s['bursts']:6d} | {fa:8.3f}% | {fb:8.3f}% | "
-            f"{sf / math.sqrt(2):9.2f} ps   | {sl / math.sqrt(2):9.2f} ps   | {of + ol:4d} | "
-            f"{sdd:9.2f} ps | {'CLEAN' if ok else '-'}")
+        off, _, _ = robust(s["first"] + s["later"])
+        if math.isnan(off):
+            off = 0.0
+        sh_f = [d - off for d in s["first"]]
+        sh_l = [d - off for d in s["later"]]
+        _, sf = stats([d for d in sh_f if abs(d) <= 200])
+        _, sl = stats([d for d in sh_l if abs(d) <= 200])
+        _, madf, _ = robust(sh_f)
+        _, madl, _ = robust(sh_l)
+        of = sum(1 for d in sh_f if abs(d) > 200)
+        ol = sum(1 for d in sh_l if abs(d) > 200)
+        _, _, ddin = robust(s["dd"])
+        _, sdd = stats(ddin)
+        res[sel] = dict(T=Test, nexp=nexp, fa=fa, fb=fb, off=off, sf=sf, sl=sl, madf=madf, madl=madl,
+                        of=of, ol=ol, nf=len(sh_f), nl=len(sh_l), sdd=sdd, sh_f=sh_f)
+    tset = {sel: res[sel]["T"] for sel in res}
 
+    # reference: first captures of the longest-period settings (period rises with sel)
+    refsel = sorted(res)[-max(1, a.ref_n):]
+    ref_d = [d for sel in refsel for d in res[sel]["sh_f"]]
+    ref_in = [d for d in ref_d if abs(d) <= 200]
+    _, sref = stats(ref_in)
+    sref /= r2
+    p_ref = (len(ref_d) - len(ref_in)) / len(ref_d) if ref_d else float("nan")
+    say(f"  reference (first captures of sel {refsel[0]}..{refsel[-1]}): {len(ref_d)} pairs, "
+        f"outliers {100 * p_ref:.3f} %, sigma/ch {sref:.2f} ps")
+
+    def passes(n, nout, sig):
+        if n == 0 or math.isnan(sig) or math.isnan(p_ref):
+            return False
+        lim = p_ref + 3.0 * math.sqrt(max(p_ref * (1 - p_ref), 1e-12) / n) + 0.0005
+        return nout / n <= lim and sig / r2 <= sref + a.sigma_tol
+
+    say(" sel |  T (ns) | bursts | capture A | capture B | A-B off | sig/ch 1st (mad) | sig/ch later (mad) | outl% 1st/later | ivl std | verdict")
+    clean = {}
+    for sel in sorted(res):
+        q = res[sel]
+        need = 99.99 if q["nexp"] > 10000 else 100.0
+        capok = q["fa"] >= need - 1e-9 and q["fb"] >= need - 1e-9
+        first_ok = passes(q["nf"], q["of"], q["sf"])
+        later_ok = passes(q["nl"], q["ol"], q["sl"])
+        ok = capok and later_ok
+        clean[sel] = ok
+        verdict = "CLEAN" if ok else ("WIDTH" if not first_ok else "-")
+        pf = 100.0 * q["of"] / q["nf"] if q["nf"] else float("nan")
+        pl = 100.0 * q["ol"] / q["nl"] if q["nl"] else float("nan")
+        say(f" {sel:3d} | {q['T']:7.3f} | {per[sel]['bursts']:6d} | {q['fa']:8.3f}% | {q['fb']:8.3f}% | {q['off']:+7.1f} | "
+            f"{q['sf'] / r2:6.2f} ({q['madf'] / r2:5.2f})   | {q['sl'] / r2:6.2f} ({q['madl'] / r2:5.2f})     | "
+            f"{pf:6.3f} / {pl:<6.3f} | {q['sdd']:6.1f} | {verdict}")
+    say("  verdict: CLEAN = 100 % captured and later hits as good as the reference; WIDTH = even the first")
+    say("  (isolated) hit of a burst fails -> pulse too narrow, not a recovery problem; '-' = recovery problem.")
+
+    say("")
+    say("  A-B difference percentiles about the median, ps (p0.1 / p1 / p50 / p99 / p99.9), first | later:")
+    for sel in sorted(per):
+        s = per[sel]
+        off, _, _ = robust(s["first"] + s["later"])
+        def pc(v):
+            v = sorted(x - off for x in v)
+            if len(v) < 20:
+                return "      (n < 20)       "
+            q = lambda p: v[min(len(v) - 1, int(p * len(v)))]
+            return f"{q(0.001):+7.1f} {q(0.01):+6.1f} {q(0.5):+5.1f} {q(0.99):+6.1f} {q(0.999):+7.1f}"
+        say(f"  sel {sel:2d}: {pc(s['first'])} | {pc(s['later'])}")
     say("  T column: median interval between consecutive captures of fully captured bursts. Where no burst")
     say("  is fully captured it is the most common capture interval, i.e. a MULTIPLE of the real period.")
     # T_dead: smallest T with every longer-T setting clean
@@ -195,9 +271,13 @@ def main():
     else:
         unclean_below = [f"sel {sel}" for t, sel in order if not clean[sel]]
         say(f"T_DEAD (measured) = {tdead:.2f} ns = {tdead / a.tclk:.2f} clk cycles: every setting with T >= {tdead:.2f} ns "
-            f"is clean (both chains 100 % captured, no outliers, sigma after a hit within {a.sigma_tol:g} ps of sigma on an idle line)")
+            f"is clean (both chains 100 % captured; later hits within the reference outlier rate and {a.sigma_tol:g} ps of its sigma)")
         say(f"  shorter settings not clean: {', '.join(unclean_below) if unclean_below else 'none measured'}")
         say(f"  pulse shape: ring oscillator, high ~ low ~ T/2 -> min high/low widths ~ {tdead / 2:.2f} ns each")
+        wid = [sel for t, sel in order if not clean[sel] and not passes(res[sel]["nf"], res[sel]["of"], res[sel]["sf"])]
+        if wid:
+            say(f"  WIDTH-limited settings (isolated hits fail too): sel {', '.join(str(x) for x in wid)}; "
+                f"longest of them T = {max(tset[x] for x in wid):.2f} ns -> high ~ {max(tset[x] for x in wid) / 2:.2f} ns is too narrow")
     if a.out:
         open(a.out, "w").write("\n".join(lines) + "\n")
 
