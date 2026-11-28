@@ -12,7 +12,9 @@
 #      EVENT_SRC=4 SYNC_TAP=30 DUAL_SNAP=1 and DUMP matching the tag
 #      (tag *_dump* -> DUMP=1, else DUMP=0); impl_1 complete and not stale
 #   2. opens impl_1 if it is not the current design
-#   3. sources check_placement_fold.tcl and check_pulse_width.tcl
+#   3. sources check_placement_fold.tcl and check_pulse_width.tcl; checks that
+#      each channel has exactly one loop_en flop (fold.xdc false-path pattern
+#      *chan_*/*loop_en*_reg) and that it drives that channel's u_ret/I1
 #   4. writes ../data/util_<tag>_<h>.txt (report_utilization -hierarchical) and
 #      reads the chan_a / chan_b / top rows (Total LUTs, FFs)
 #   5. writes ../data/build_<tag>_<h>.txt (summary: config, WNS/WHS, both gates,
@@ -116,6 +118,24 @@ foreach ch {chan_a chan_b} {
     } else { br_say "pulse $ch: no result"; lappend br_fail "no pulse-width result for $ch" }
 }
 br_say "pulse gate: [expr {[llength $pw_bad] ? "FAIL ([llength $pw_bad])" : "PASS"}]"
+# loop_en: one flop per channel (same pattern as fold.xdc's false path), driving its own u_ret
+set br_le_ok 1
+foreach ch {chan_a chan_b} {
+    set le  [get_cells -quiet -hier -filter "NAME =~ core/${ch}/*loop_en*_reg && IS_PRIMITIVE"]
+    set ret [get_cells -quiet core/$ch/tdl_inst/u_ret]
+    set drv ""
+    if {[llength $ret] == 1} {
+        set n   [get_nets -quiet -of_objects [get_pins -quiet $ret/I1]]
+        set drv [get_cells -quiet -of_objects [get_pins -quiet -leaf -of_objects $n -filter {DIRECTION == OUT}]]
+    }
+    br_say "loop_en $ch: flop {[join $le { }]}  u_ret/I1 driven by {$drv}"
+    if {[llength $le] != 1} {
+        set br_le_ok 0; lappend br_fail "loop_en $ch: [llength $le] cells match *loop_en*_reg (want 1)"
+    } elseif {$drv ne $le} {
+        set br_le_ok 0; lappend br_fail "loop_en $ch: u_ret/I1 driven by '$drv', not its own flop '$le'"
+    }
+}
+br_say "loop_en: [expr {$br_le_ok ? "PASS" : "FAIL"}]"
 
 # ---------------------------------------------------------------- 4. utilization
 file mkdir $br_ddir

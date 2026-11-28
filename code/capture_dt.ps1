@@ -65,7 +65,7 @@ $csvf   = Join-Path $data "dt_${Build}.csv"
 $report = Join-Path $data "dt_report_${Build}.txt"
 if ((Test-Path $csvf) -and -not $Overwrite) { throw "$csvf already exists; refusing to overwrite (use -Overwrite)" }
 
-Read-Host "Board programmed with ${base}.bit? Set sw_src = 00: T2 DOWN, U1 DOWN (sw0 as before). Press Enter to capture $Seconds s"
+Read-Host "Board programmed with ${base}.bit? Set sw_src = 00: T2 DOWN, U1 DOWN (sw0 as before). Do NOT press btn_clear (J1): since the Step 4 clean-up the DT source re-arms the channels itself. Press Enter to capture $Seconds s"
 Say "capturing DT frames for $Seconds s ..."
 Run-Py @("dt_read.py", $Port, "--seconds", "$Seconds", "--out", $csvf) "dt_read" | Out-Null
 $r = Run-Py @("dt_analyse.py", $csvf, "--out", $report) "dt_analyse"

@@ -32,6 +32,11 @@
 // then the first sampled high). No clear_status round trip. The rule "first
 // high sample after a low sample" is unchanged, so a long hit is still captured
 // once. With self_rearm = 0 the behaviour is bit-identical to before.
+// self_rearm = 1 also SETS armed (Step 4 clean-up): a channel left disarmed by a
+// capture taken with self_rearm = 0 (an RO7/DPS run waiting for its re-arm) is
+// armed again as soon as self re-arm is switched on, so selecting the DT source
+// needs no btn_clear. It then needs one sampled low before its first capture, as
+// after any re-arm (seen_low is set from the registered armed, one clock later).
 module cap_fold2 (
     input  wire clk,
     input  wire rst,
@@ -64,7 +69,10 @@ module cap_fold2 (
                 if (!self_rearm) armed <= 1'b0;
                 seen_low <= 1'b0; done <= 1'b1;
             end else begin
-                if (self_rearm)            done     <= 1'b0;   // one-clock pulse
+                if (self_rearm) begin
+                    done  <= 1'b0;                                 // one-clock pulse
+                    armed <= 1'b1;                                 // re-arm a disarmed channel
+                end
                 if (armed && !stop_sync)   seen_low <= 1'b1;
             end
         end

@@ -119,9 +119,14 @@ module tdc_channel_fold #(
     end endgenerate
 
     generate if (LOOP_MODE == 2) begin : g_loop2
-        // Loop always closed (see LOOP_MODE). The flop stays so fold.xdc's
-        // false path from loop_en_reg still finds its cell.
-        always @(posedge clk) loop_en <= ~rst;
+        // Loop always closed (see LOOP_MODE). One flop PER CHANNEL: both channels'
+        // flops have D = ~rst, and without DONT_TOUCH synthesis merged them (chan_b's
+        // u_ret was driven by chan_a's flop). fold.xdc's false path matches
+        // *chan_*/*loop_en*_reg (here g_loop2.loop_en_q_reg); build_report.tcl checks
+        // one flop per channel, each driving its own u_ret.
+        (* DONT_TOUCH = "TRUE" *) reg loop_en_q = 1'b0;
+        always @(posedge clk) loop_en_q <= ~rst;
+        always @(*) loop_en = loop_en_q;
     end else begin : g_loop0
         // Event level, synchronised, for the loop gate only.
         (* ASYNC_REG = "TRUE" *) reg hs0 = 1'b0;

@@ -16,6 +16,11 @@
 //   Part 2, sw_src = 01 (RO7): normal v4 frames (0xA7, good CRC, cfg 41) still
 //          come out of the same bitstream, i.e. DT_MODE leaves the precision path
 //          working.
+//   Part 3, RO7 -> DT WITHOUT btn_clear: auto re-arm off, one more RO7 capture leaves
+//          both channels disarmed (as after a normal RO7/DPS run), then sw_src = 00.
+//          DT frames from BOTH chains must come out within the window (c6745ae:
+//          none until btn_clear; the self re-arm must set `armed`). If none come,
+//          btn_clear is pressed once to show the old workaround.
 // Pass line: "TB PASS: dt_board". The byte file is the input of the host check:
 //   python dt_read.py --from-bytes dt_sim_bytes.bin --out dt_sim.csv
 //   python dt_analyse.py dt_sim.csv --tclk 5.0 --expect-period-sim 6,1
@@ -84,6 +89,8 @@ module tb_dt_board;
     integer cur_burst = -1, cur_sel = 0, na = 0, nb_ = 0, mism = 0, full_bad = 0, short_ok = 0;
     integer fa [0:7]; integer fbv [0:7];
     integer bursts_seen = 0, sel_seen = 0;
+    reg cnt3 = 1'b0;                                      // Part 3 window: count A/B DT frames
+    integer a3 = 0, b3 = 0;
     reg [15:0] sel_mask = 16'h0000;
 
     task close_burst;
@@ -121,8 +128,8 @@ module tb_dt_board;
                         cur_burst = p[20:13]; cur_sel = p[9:6]; na = 0; nb_ = 0;
                         sel_mask[p[9:6]] = 1'b1;
                     end
-                    if (p[47] == 1'b0) begin if (na < 8) fa[na] = p[45:35]; na = na + 1; end
-                    else               begin if (nb_ < 8) fbv[nb_] = p[45:35]; nb_ = nb_ + 1; end
+                    if (p[47] == 1'b0) begin if (na < 8) fa[na] = p[45:35]; na = na + 1; if (cnt3) a3 = a3 + 1; end
+                    else               begin if (nb_ < 8) fbv[nb_] = p[45:35]; nb_ = nb_ + 1; if (cnt3) b3 = b3 + 1; end
                 end else begin
                     nfr_v4 = nfr_v4 + 1;
                     if ((fr[8] & 8'h3F) == 8'd41) cfg41 = cfg41 + 1; else other_cfg = other_cfg + 1;
@@ -131,7 +138,8 @@ module tb_dt_board;
         end
     end
 
-    integer k2;
+    integer k2, k3, t3, dis_a, dis_b, nfr3 = 0, nfr3_clr = 0, mism3, full3;
+
     initial begin
         fbin = $fopen("dt_sim_bytes.bin", "wb");
         #500 rst = 1'b0;
@@ -151,9 +159,40 @@ module tb_dt_board;
         k2 = nfr_v4;
         wait (nfr_v4 >= k2 + 3);
         $display("TB: RO7 part: %0d normal v4 frames, cfg 41: %0d, other cfg %0d, bad CRC %0d", nfr_v4, cfg41, other_cfg, bad_crc);
+        // Part 3: back to DT without btn_clear, from the disarmed state an RO7 run leaves
+        sw_ar = 1'b0;
+        k2 = nfr_v4;
+        wait (nfr_v4 >= k2 + 1);                          // the capture taken after auto re-arm went off
+        t3 = $time;
+        while (!(uut.uart_busy == 1'b0 && uut.nleft == 4'd0 && flen == 0) && ($time - t3) < 100000) @(posedge clk100);
+        repeat (2000) @(posedge clk100);                  // 20 us: nothing re-arms the channels any more
+        dis_a = (uut.core.chan_a.g_cap2.cap_ctrl_inst.armed == 1'b0);
+        dis_b = (uut.core.chan_b.g_cap2.cap_ctrl_inst.armed == 1'b0);
+        $display("TB: part 3 start: chan_a armed %0d, chan_b armed %0d (want 0 0: the disarmed state)",
+                 !dis_a, !dis_b);
+        cur_burst = -1;
+        k3 = nfr_dt; mism3 = mism; full3 = full_bad; a3 = 0; b3 = 0;
+        cnt3 = 1'b1;
+        sw_src = 2'b00;
+        #300000;                                          // 300 us window
+        // end the window between bursts (DT path idle), as in Part 1, so no burst is cut
+        wait (uut.g_dtm.dt_meas.st == 2'd0 && !uut.g_dtm.dt_meas.sending && flen == 0);
+        cnt3 = 1'b0;
+        close_burst; cur_burst = -1;
+        nfr3 = nfr_dt - k3;
+        $display("TB: part 3 (no btn_clear): %0d DT frames (A %0d, B %0d) in 300 us, mismatches %0d, bursts with T >= 11 ns not fully captured %0d",
+                 nfr3, a3, b3, mism - mism3, full_bad - full3);
+        if (nfr3 == 0) begin
+            btn_clear = 1'b1; #200; btn_clear = 1'b0;
+            k3 = nfr_dt;
+            #300000;
+            nfr3_clr = nfr_dt - k3;
+            $display("TB: part 3 after one btn_clear press: %0d DT frames in 300 us (the old workaround)", nfr3_clr);
+        end
+        cnt3 = 1'b0;
         $fclose(fbin);
         if (bad_crc == 0 && bad_hdr == 0 && mism == 0 && full_bad == 0 && nfr_dt > 0 && bursts_seen >= 16 * NB - 1
-            && cfg41 >= 3 && other_cfg == 0)
+            && cfg41 >= 3 && other_cfg == 0 && dis_a && dis_b && a3 >= 8 && b3 >= 8 && a3 == b3)
             $display("TB PASS: dt_board");
         else
             $display("TB FAIL: dt_board");
@@ -161,7 +200,7 @@ module tb_dt_board;
     end
 
     initial begin
-        #20000000;
+        #40000000;
         $display("TB FAIL: dt_board timeout (bytes %0d, DT frames %0d, sel_mask %h)", nbytes, nfr_dt, sel_mask);
         $finish;
     end
