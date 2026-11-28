@@ -9,11 +9,13 @@ Input: code,count from p2_replay.py --hist-out (RO7 code density of a raw dump).
 Model:
   - today's code staircase c(t) is known exactly from the code density: code k occupies
     w_k = count_k / N * period, so its bin edges B = cumulative sums of w (ps);
-  - a second pulse in the same line crosses the same taps as the first, Delta later, so it
-    adds a step at every edge in B shifted by Delta. The 4-edge staircase has the union of
-    B and (B + Delta) as its edges. Shifted edges past the period are wrapped (mod period):
-    the fold repeats its tap pattern every lap, so the local mix of bin widths is kept; the
-    exact boundary near the wrap point is an approximation;
+  - a second pulse leading the first by Delta is, code for code, the first pulse Delta later:
+    code2(t) = c(t) + c(t + Delta) + const (checked exactly in a physical sim with uneven taps).
+    Its bin edges are B shifted by -Delta. c(t + Delta) beyond the measured window is NOT
+    measured; it is extended with the lap periodicity c(t + L) = c(t) + 2*FOLD_W (the fold
+    contents repeat every lap while two edges pass E). L is measured from the histogram as the
+    median of T(c + 272) - T(c); its spread is printed (rising and falling laps differ).
+    --method wrap gives the older (optimistic, WRONG) wrap-at-period model, for comparison only;
   - floor(Delta) = sqrt(sum w^3 / (12 sum w)) of the union partition (calib_report formula).
 Assumptions (state them with any number from here): the decoder sums all four edges
 (fold_decode_z does, while pulses and gaps stay wider than the counting pitch), the new
@@ -44,6 +46,9 @@ def main():
     ap.add_argument("--spread", type=float, default=75.0, help="ps, +- window for the robust value")
     ap.add_argument("--rest", type=float, default=11.1, help="ps^2, non-quantisation part of sigma^2")
     ap.add_argument("--label", default="")
+    ap.add_argument("--method", choices=["lap", "wrap"], default="lap")
+    ap.add_argument("--lap", type=float, default=0.0, help="ps; 0 = measure from the histogram")
+    ap.add_argument("--skip", type=int, default=40, help="codes after the first, excluded as launch phase")
     a = ap.parse_args()
 
     hist = {}
@@ -58,12 +63,32 @@ def main():
         t += hist.get(c, 0) / n * a.period
     B = sorted(set(round(x, 6) for x in B))
     q0, nb0 = floor_from_edges(B, a.period)
+    # lap time from the staircase: T(c + 2*136) - T(c) in the steady (post-launch) region
+    T, t = {}, 0.0
+    for c in range(codes[0], codes[-1] + 2):
+        T[c] = t
+        t += hist.get(c, 0) / n * a.period
+    Ls = sorted(T[c + 272] - T[c] for c in range(codes[0] + a.skip, codes[-1] - 272) if c + 272 in T)
+    L = a.lap or statistics.median(Ls)
+    t_s = T[codes[0] + a.skip]
+    steady = [b for b in B if t_s <= b < t_s + L]          # one lap of steady-state edges
+
+    def edges_for(d):
+        if a.method == "wrap":
+            return B + [(x + d) % a.period for x in B]
+        sh = []
+        for b in steady:                                   # pulse-2 edges: b + m*L - d inside [0, P)
+            m0 = math.floor((0 - (b - d)) / L) - 1
+            for m in range(m0, m0 + int(a.period / L) + 4):
+                x = b + m * L - d
+                if 0 <= x < a.period:
+                    sh.append(x)
+        return B + sh
 
     deltas, floors = [], []
     d = a.dmin
     while d <= a.dmax + 1e-9:
-        E = B + [(x + d) % a.period for x in B]
-        q, _ = floor_from_edges(E, a.period)
+        q, _ = floor_from_edges(edges_for(d), a.period)
         deltas.append(d)
         floors.append(q)
         d += a.step
@@ -82,7 +107,9 @@ def main():
         return 10 * math.log10((q0 * q0 + a.rest) / (q * q + a.rest))
     tag = a.label or a.hist
     print(f"== p2_shift {tag}: {n} hits, {nb0} occupied bins, today's floor {q0:.2f} ps "
-          f"(sigma {sig(q0):.2f} ps with rest {a.rest} ps^2)")
+          f"(sigma {sig(q0):.2f} ps with rest {a.rest} ps^2); method {a.method}")
+    print(f"  lap time L {L:.1f} ps (T(c+272)-T(c): p10 {Ls[len(Ls) // 10]:.1f} / p90 {Ls[9 * len(Ls) // 10]:.1f} ps"
+          f"{', given' if a.lap else ''})")
     med = statistics.median(floors)
     print(f"  second pulse, Delta {a.dmin:.0f}..{a.dmax:.0f} ps: floor min {floors[k]:.2f} (Delta {deltas[k]:.0f}) / "
           f"median {med:.2f} / max {max(floors):.2f} ps; ideal halving {q0 / 2:.2f} ps")
